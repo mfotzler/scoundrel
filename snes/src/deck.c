@@ -41,13 +41,17 @@ uint16_t rng_next(Rng *rng) {
 uint8_t rng_below(Rng *rng, uint8_t bound) {
   /* The largest multiple of the bound that a raw byte can hold: at or past it some residues would
    * get one more raw value than the others, so those draws are rejected. Reducing what is left by
-   * repeated subtraction is uniform, needs no divide, and costs a handful of steps. */
+   * repeated subtraction is uniform, needs no divide, and costs a handful of steps.
+   *
+   * The byte drawn is held in a 16 bit variable, not a byte: the cartridge compiler takes a byte
+   * comparison into 8 bit accumulator mode, and the overflow fixup of that mode ends in a constant
+   * its assembler rejects. TOOLCHAIN.md records the 65816 instruction that was rejected. */
   uint16_t limit = bound;
   while ((unsigned)limit + (unsigned)bound <= 255u) {
     limit = (uint16_t)(limit + bound);
   }
 
-  uint8_t raw = 0;
+  uint16_t raw = 0;
   unsigned spent;
   do {
     for (spent = 1u; spent < RNG_STEPS_PER_DRAW; spent++) {
@@ -57,9 +61,9 @@ uint8_t rng_below(Rng *rng, uint8_t bound) {
   } while (raw >= limit);
 
   while (raw >= bound) {
-    raw = (uint8_t)(raw - bound);
+    raw = (uint16_t)(raw - bound);
   }
-  return raw;
+  return (uint8_t) raw;
 }
 
 void deck_shuffle(Card cards[], size_t length, Rng *rng) {
@@ -74,48 +78,41 @@ void deck_shuffle(Card cards[], size_t length, Rng *rng) {
   }
 }
 
-Deck build_shuffled_deck(Rng *rng) {
-  Deck deck;
-  deck.length = build_scoundrel_deck(deck.cards);
-  deck_shuffle(deck.cards, deck.length, rng);
-  return deck;
+void build_shuffled_deck(Rng *rng, Deck *out) {
+  out->length = build_scoundrel_deck(out->cards);
+  deck_shuffle(out->cards, out->length, rng);
 }
 
-Deck deck_of(const Card cards[], size_t length) {
-  Deck deck;
+void deck_of(const Card cards[], size_t length, Deck *out) {
   size_t index;
   for (index = 0; index < length; index++) {
-    deck.cards[index] = cards[index];
+    out->cards[index] = cards[index];
   }
-  deck.length = length;
-  return deck;
+  out->length = length;
 }
 
 bool deck_can_draw(Deck deck, size_t count) { return deck.length >= count; }
 
-Deck deck_draw(Deck deck, size_t count, Card out[]) {
+void deck_draw(Deck deck, size_t count, Card drawn[], Deck *remaining) {
   /* A count over the cards that are left draws what there is, which is what the rules ask for when
    * the deck cannot deal another room. */
-  size_t drawn = count < deck.length ? count : deck.length;
+  size_t drawn_count = count < deck.length ? count : deck.length;
   size_t index;
-  for (index = 0; index < drawn; index++) {
-    out[index] = deck.cards[index];
+  for (index = 0; index < drawn_count; index++) {
+    drawn[index] = deck.cards[index];
   }
 
-  Deck remaining;
-  remaining.length = deck.length - drawn;
-  for (index = 0; index < remaining.length; index++) {
-    remaining.cards[index] = deck.cards[drawn + index];
+  remaining->length = deck.length - drawn_count;
+  for (index = 0; index < remaining->length; index++) {
+    remaining->cards[index] = deck.cards[drawn_count + index];
   }
-  return remaining;
 }
 
-Deck deck_put_bottom(Deck deck, const Card cards[], size_t count) {
-  Deck bottom = deck;
+void deck_put_bottom(Deck deck, const Card cards[], size_t count, Deck *out) {
+  *out = deck;
   size_t index;
   for (index = 0; index < count; index++) {
-    bottom.cards[deck.length + index] = cards[index];
+    out->cards[deck.length + index] = cards[index];
   }
-  bottom.length = deck.length + count;
-  return bottom;
+  out->length = deck.length + count;
 }

@@ -1,11 +1,17 @@
+/* Game: the dungeon and the player together, and what the player may do to them.
+ *
+ * Mirrors src/game/game.ts. The three actions hold nothing of their own: they read the game they are
+ * given, hand the dungeon rules and the player rules the out parameter to write into, and keep no
+ * game or dungeon local, which is the shape the 65816 assembler can address (see rules.h).
+ */
 #include "game.h"
 
-Game create_game(Deck shuffled_deck) {
-  Game game;
-  game.dungeon = create_dungeon(shuffled_deck);
-  game.player = create_player();
-  game.potion_drunk = false;
-  return game;
+void create_game(Deck shuffled_deck, Game *out) {
+  /* The deck the first room is dealt from, named in a local the assembler can address: see rules.h. */
+  Deck dealt_from = shuffled_deck;
+  create_dungeon(dealt_from, &out->dungeon);
+  create_player(&out->player);
+  out->potion_drunk = false;
 }
 
 GameStatus game_status(Game game) {
@@ -20,7 +26,9 @@ GameStatus game_status(Game game) {
 }
 
 bool game_can_avoid_room(Game game) {
-  return game_status(game) == STATUS_PLAYING && can_avoid_room(game.dungeon);
+  /* The rule's own condition, kept where the frame can address it: see rules.h. */
+  volatile bool playing = game_status(game) == STATUS_PLAYING;
+  return playing && can_avoid_room(game.dungeon);
 }
 
 Reason game_avoid_room(Game game, Game *next) {
@@ -28,23 +36,21 @@ Reason game_avoid_room(Game game, Game *next) {
     return game_status(game) != STATUS_PLAYING ? REASON_GAME_IS_OVER : REASON_ROOM_ALREADY_AVOIDED;
   }
 
-  Dungeon dungeon;
-  Reason reason = dungeon_avoid(game.dungeon, &dungeon);
+  *next = game;
+  Reason reason = dungeon_avoid(game.dungeon, &next->dungeon);
   if (reason != REASON_OK) {
     return reason;
   }
 
   /* Avoiding a room starts the next one with a free potion. */
-  Game avoided = game;
-  avoided.dungeon = dungeon;
-  avoided.potion_drunk = false;
-
-  *next = avoided;
+  next->potion_drunk = false;
   return REASON_OK;
 }
 
 bool game_can_engage_card(Game game, Card card) {
-  return game_status(game) == STATUS_PLAYING && can_engage_card(game.dungeon, card);
+  /* The rule's own condition, kept where the frame can address it: see rules.h. */
+  volatile bool playing = game_status(game) == STATUS_PLAYING;
+  return playing && can_engage_card(game.dungeon, card);
 }
 
 Reason game_engage_card(Game game, Card card, bool use_weapon, Game *next) {
@@ -57,36 +63,35 @@ Reason game_engage_card(Game game, Card card, bool use_weapon, Game *next) {
     return REASON_CANNOT_ENGAGE_CARD;
   }
 
-  Dungeon dungeon;
-  Reason reason = dungeon_engage(game.dungeon, card, &dungeon);
+  *next = game;
+  Reason reason = dungeon_engage(game.dungeon, card, &next->dungeon);
   if (reason != REASON_OK) {
     return reason;
   }
 
-  Game engaged = game;
-  engaged.dungeon = dungeon;
   switch (card_kind(card)) {
     case KIND_POTION:
       /* Only the first potion of a room heals. The rest are engaged and discarded. */
       if (!game.potion_drunk) {
-        drink_potion(game.player, card, &engaged.player);
+        drink_potion(game.player, card, &next->player);
       }
-      engaged.potion_drunk = true;
+      next->potion_drunk = true;
       break;
     case KIND_WEAPON:
-      engaged.player = equip_weapon(game.player, card);
+      equip_weapon(game.player, card, &next->player);
       break;
     case KIND_MONSTER:
-      fight_monster(game.player, card, use_weapon, &engaged.player);
+      fight_monster(game.player, card, use_weapon, &next->player);
       break;
   }
 
-  *next = engaged;
   return REASON_OK;
 }
 
 bool game_can_complete_room(Game game) {
-  return game_status(game) == STATUS_PLAYING && can_complete_room(game.dungeon);
+  /* The rule's own condition, kept where the frame can address it: see rules.h. */
+  volatile bool playing = game_status(game) == STATUS_PLAYING;
+  return playing && can_complete_room(game.dungeon);
 }
 
 Reason game_complete_room(Game game, Game *next) {
@@ -94,18 +99,14 @@ Reason game_complete_room(Game game, Game *next) {
     return game_status(game) != STATUS_PLAYING ? REASON_GAME_IS_OVER : REASON_CANNOT_COMPLETE_ROOM;
   }
 
-  Dungeon dungeon;
-  Reason reason = dungeon_complete(game.dungeon, &dungeon);
+  *next = game;
+  Reason reason = dungeon_complete(game.dungeon, &next->dungeon);
   if (reason != REASON_OK) {
     return reason;
   }
 
   /* The engaged cards leave the game, and the next room's potion is free. */
-  Game completed = game;
-  completed.dungeon = dungeon;
-  completed.potion_drunk = false;
-
-  *next = completed;
+  next->potion_drunk = false;
   return REASON_OK;
 }
 

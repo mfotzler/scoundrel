@@ -14,8 +14,6 @@
 /** Hit points are capped here, and 20 is what the player starts with. */
 #define MAX_HEALTH 20
 #define INITIAL_HEALTH MAX_HEALTH
-/** There is no card of rank 0, which is how a struct that cannot be absent says "no weapon". */
-#define NO_CARD_RANK 0
 
 /** The weapon in play, and the monsters fought with it. */
 typedef struct {
@@ -32,16 +30,16 @@ typedef struct {
 } Player;
 
 /** A weapon is equipped when it is a card, and none is not. */
-Weapon weapon_none(void);
+void weapon_none(Weapon *out);
 bool weapon_is_equipped(Weapon weapon);
 
 /** A player at full hit points, with nothing equipped. */
-Player create_player(void);
+void create_player(Player *out);
 /** Hit points are capped at 20 and floored at 0, and 0 hit points ends the game. */
 uint8_t cap_health(int health);
 
 /** Equipping a new weapon discards the one it replaces, and the monsters attached to it. */
-Player equip_weapon(Player player, Card card);
+void equip_weapon(Player player, Card card, Player *next);
 
 /** A weapon deteriorates with every monster fought with it: it may only be used against monsters
  * lower than every monster already attached to it. */

@@ -36,19 +36,19 @@ uint16_t rng_next(Rng *rng);
 uint8_t rng_below(Rng *rng, uint8_t bound);
 
 /** The shuffled deck: the reduced deck, shuffled in place with the register. */
-Deck build_shuffled_deck(Rng *rng);
+void build_shuffled_deck(Rng *rng, Deck *out);
 /** Builds a deck out of cards, top first. The scenarios carry a deck order, and so do the tests. */
-Deck deck_of(const Card cards[], size_t length);
+void deck_of(const Card cards[], size_t length, Deck *out);
 /** Shuffles cards in place, bottom card down: one draw from the register per card. */
 void deck_shuffle(Card cards[], size_t length, Rng *rng);
 
 /** Whether the deck can still deal this many cards. The game is won when it cannot. */
 bool deck_can_draw(Deck deck, size_t count);
-/** Draws count cards from the top: they land in out, which has room for count cards, and the deck
- * keeps the rest in the same order. */
-Deck deck_draw(Deck deck, size_t count, Card out[]);
+/** Draws count cards from the top: they land in drawn, which has room for count cards, and
+ * remaining keeps the rest in the same order. */
+void deck_draw(Deck deck, size_t count, Card drawn[], Deck *remaining);
 /** Puts cards at the bottom of the deck, keeping the order they were given in. Cards leave the
  * game when a room is completed, so the deck and the room never exceed the deck size together. */
-Deck deck_put_bottom(Deck deck, const Card cards[], size_t count);
+void deck_put_bottom(Deck deck, const Card cards[], size_t count, Deck *out);
 
 #endif /* SCOUNDREL_DECK_H */

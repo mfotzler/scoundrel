@@ -11,8 +11,9 @@
 #include "../src/player.h"
 #include "test.h"
 
-/* Cards as the shared fixtures spell them: the suit in the high nibble, the rank in the low one. */
-#define CARD16(digits) card_from_byte((uint8_t)(0x##digits))
+/* Cards are spelled the way the rules keep them: the suit in the high nibble, the rank in the low
+ * one, and the zero byte is no card at all. */
+#define CARD(digits) ((Card) (0x##digits))
 
 static bool contains_card(const Card *cards, size_t length, Card wanted) {
   for (size_t index = 0; index < length; index++) {
@@ -57,8 +58,8 @@ static void test_removed_cards_are_the_red_face_cards(void) {
     }
   }
   for (size_t index = 0; index < FULL_DECK_SIZE; index++) {
-    bool red = deck[index].suit == SUIT_DIAMONDS || deck[index].suit == SUIT_HEARTS;
-    CHECK_EQ(is_removed(deck[index]), red && deck[index].rank >= FACE_RANK);
+    bool red = card_suit(deck[index]) == SUIT_DIAMONDS || card_suit(deck[index]) == SUIT_HEARTS;
+    CHECK_EQ(is_removed(deck[index]), red && card_rank(deck[index]) >= FACE_RANK);
   }
 }
 
@@ -105,7 +106,7 @@ static void test_card_values_are_their_rank(void) {
   Card deck[FULL_DECK_SIZE];
   build_deck(deck);
   for (size_t index = 0; index < FULL_DECK_SIZE; index++) {
-    CHECK_EQ(card_value(deck[index]), deck[index].rank);
+    CHECK_EQ(card_value(deck[index]), card_rank(deck[index]));
   }
   CHECK_EQ(card_value(card_of(SUIT_SPADES, 11)), 11u);
   CHECK_EQ(card_value(card_of(SUIT_CLUBS, MAX_RANK)), MAX_RANK);
@@ -153,18 +154,30 @@ static void test_cards_pack_into_one_byte(void) {
   size_t used = 0;
   memset(seen, 0, sizeof(seen));
   for (size_t index = 0; index < FULL_DECK_SIZE; index++) {
-    uint8_t byte = card_to_byte(deck[index]);
-    CHECK(!seen[byte]);
-    seen[byte] = true;
+    CHECK(!seen[deck[index]]);
+    seen[deck[index]] = true;
     used++;
-    CHECK_CARD(card_from_byte(byte), deck[index]);
+    /* The two nibbles of the byte are the suit and the rank, and they come back out again. */
+    CHECK_CARD(deck[index], card_of(card_suit(deck[index]), card_rank(deck[index])));
   }
   CHECK_EQ(used, FULL_DECK_SIZE);
 
   /* The bytes the shared fixtures spell. */
-  CHECK_EQ(card_to_byte(card_of(SUIT_CLUBS, MIN_RANK)), 0x02u);
-  CHECK_EQ(card_to_byte(card_of(SUIT_DIAMONDS, MAX_RANK)), 0x1Eu);
-  CHECK_EQ(card_to_byte(card_of(SUIT_SPADES, MAX_RANK)), 0x3Eu);
+  CHECK_EQ(card_of(SUIT_CLUBS, MIN_RANK), 0x02u);
+  CHECK_EQ(card_of(SUIT_DIAMONDS, MAX_RANK), 0x1Eu);
+  CHECK_EQ(card_of(SUIT_SPADES, MAX_RANK), 0x3Eu);
+
+  /* The zero byte is no card at all, which is what a slot that cannot be absent has to spell empty:
+   * it is no card of the deck, and it is what a weapon with nothing equipped holds. */
+  CHECK_EQ(NO_CARD, 0u);
+  for (size_t index = 0; index < FULL_DECK_SIZE; index++) {
+    CHECK_NE(deck[index], NO_CARD);
+  }
+  Player empty;
+  create_player(&empty);
+  CHECK_EQ(empty.weapon.card, NO_CARD);
+  CHECK_EQ(empty.weapon.attached_length, 0u);
+  CHECK(!weapon_is_equipped(empty.weapon));
 }
 
 static void test_the_register_cycles_through_every_nonzero_state(void) {
@@ -246,7 +259,7 @@ static void test_the_shuffle_is_a_permutation(void) {
     memset(seen, 0, sizeof(seen));
     size_t unique = 0;
     for (size_t index = 0; index < SCOUNDREL_DECK_SIZE; index++) {
-      uint8_t byte = card_to_byte(cards[index]);
+      Card byte = cards[index];
       CHECK(!seen[byte]);
       CHECK(byte < 0x40u);
       seen[byte] = true;
@@ -314,7 +327,7 @@ static void test_the_shuffle_leaves_no_favourite_seat(void) {
     Rng rng = rng_of((uint16_t)(deal * 2653u % 65535u + 1u));
     shuffle_with_seed(cards, &rng);
     for (size_t position = 0; position < SCOUNDREL_DECK_SIZE; position++) {
-      seats[card_to_byte(cards[position])][position]++;
+      seats[cards[position]][position]++;
       if (!is_same_card(cards[position], sorted[position])) {
         moved[position] = true;
       }
@@ -325,7 +338,7 @@ static void test_the_shuffle_leaves_no_favourite_seat(void) {
    * moves the bottom of the deck, or one that swaps with the wrong end, is far outside it. */
   double mean = (double) deals / SCOUNDREL_DECK_SIZE;
   for (size_t card = 0; card < SCOUNDREL_DECK_SIZE; card++) {
-    uint8_t byte = card_to_byte(sorted[card]);
+    Card byte = sorted[card];
     for (size_t position = 0; position < SCOUNDREL_DECK_SIZE; position++) {
       CHECK((double) seats[byte][position] > 0.7 * mean);
       CHECK((double) seats[byte][position] < 1.3 * mean);
@@ -346,7 +359,8 @@ static void test_the_deck_draws_from_the_top(void) {
   CHECK(!deck_can_draw(deck, SCOUNDREL_DECK_SIZE + 1));
 
   Card drawn[3];
-  Deck remaining = deck_draw(deck, 3, drawn);
+  Deck remaining;
+  deck_draw(deck, 3, drawn, &remaining);
   CHECK_EQ(remaining.length, SCOUNDREL_DECK_SIZE - 3u);
   for (size_t index = 0; index < 3; index++) {
     CHECK_CARD(drawn[index], deck.cards[index]);
@@ -357,7 +371,8 @@ static void test_the_deck_draws_from_the_top(void) {
 
   /* A deck that cannot deal the whole count deals what it has, which is how the game is won. */
   Card all[SCOUNDREL_DECK_SIZE];
-  Deck emptied = deck_draw(deck, SCOUNDREL_DECK_SIZE + 4, all);
+  Deck emptied;
+  deck_draw(deck, SCOUNDREL_DECK_SIZE + 4, all, &emptied);
   CHECK_EQ(emptied.length, 0u);
   for (size_t index = 0; index < SCOUNDREL_DECK_SIZE; index++) {
     CHECK_CARD(all[index], deck.cards[index]);
@@ -369,8 +384,10 @@ static void test_the_deck_refills_at_the_bottom(void) {
   deck.length = build_scoundrel_deck(deck.cards);
 
   Card room[4];
-  Deck remaining = deck_draw(deck, 4, room);
-  Deck refilled = deck_put_bottom(remaining, room, 4);
+  Deck remaining;
+  deck_draw(deck, 4, room, &remaining);
+  Deck refilled;
+  deck_put_bottom(remaining, room, 4, &refilled);
 
   /* The cards that were on top are now on the bottom, and everything else stayed where it was. */
   CHECK_EQ(refilled.length, SCOUNDREL_DECK_SIZE);
@@ -382,11 +399,11 @@ static void test_the_deck_refills_at_the_bottom(void) {
   }
 }
 
-/* The tests spell cards the way the fixtures do, and deal with the suit and rank inside them. */
-static const uint8_t FIXTURE_ROOM[ROOM_SIZE] = {0x22, 0x13, 0x04, 0x35};
+/* The tests spell cards the way they are kept: the suit in the high nibble, the rank in the low. */
+static const Card FIXTURE_ROOM[ROOM_SIZE] = {0x22, 0x13, 0x04, 0x35};
 static void fixture_room(Card out[ROOM_SIZE]) {
   for (size_t index = 0; index < ROOM_SIZE; index++) {
-    out[index] = card_from_byte(FIXTURE_ROOM[index]);
+    out[index] = FIXTURE_ROOM[index];
   }
 }
 
@@ -395,6 +412,31 @@ static void spades_run(Card out[], size_t count) {
   for (size_t index = 0; index < count; index++) {
     out[index] = card_of(SUIT_SPADES, (uint8_t)(index + MIN_RANK));
   }
+}
+
+/* The rules build a deck, a dungeon, a player and an equipped player into an out parameter: an
+ * aggregate is never a return value, because the cartridge cannot afford the copy of one that would
+ * be. The tests are host only and would rather have them as an expression, which is what these four
+ * helpers are. */
+static Deck cards_as_deck(const Card cards[], size_t length) {
+  Deck deck;
+  deck_of(cards, length, &deck);
+  return deck;
+}
+static Dungeon deck_as_dungeon(Deck deck) {
+  Dungeon dungeon;
+  create_dungeon(deck, &dungeon);
+  return dungeon;
+}
+static Player healthy_player(void) {
+  Player player;
+  create_player(&player);
+  return player;
+}
+static Player equipped_with(Player player, Card card) {
+  Player equipped;
+  equip_weapon(player, card, &equipped);
+  return equipped;
 }
 
 static Dungeon fixture(Deck deck, const Card room[], size_t room_length, const Card engaged[],
@@ -424,7 +466,7 @@ static size_t cards_in_play(Dungeon dungeon) {
 static void test_create_dungeon_deals_a_room_from_the_top(void) {
   Card cards[SCOUNDREL_DECK_SIZE];
   size_t length = build_scoundrel_deck(cards);
-  Dungeon dungeon = create_dungeon(deck_of(cards, length));
+  Dungeon dungeon = deck_as_dungeon(cards_as_deck(cards, length));
 
   CHECK_EQ(dungeon.room_length, ROOM_SIZE);
   for (size_t index = 0; index < ROOM_SIZE; index++) {
@@ -441,7 +483,7 @@ static void test_avoiding_a_room(void) {
   spades_run(deck_cards, 10);
   Card room[ROOM_SIZE];
   fixture_room(room);
-  Dungeon dungeon = fixture(deck_of(deck_cards, 10), room, ROOM_SIZE, no_cards, 0, false);
+  Dungeon dungeon = fixture(cards_as_deck(deck_cards, 10), room, ROOM_SIZE, no_cards, 0, false);
 
   Dungeon next;
   CHECK_EQ(dungeon_avoid(dungeon, &next), REASON_OK);
@@ -466,15 +508,15 @@ static void test_engaging_a_room_card(void) {
   spades_run(deck_cards, 10);
   Card room[ROOM_SIZE];
   fixture_room(room);
-  Dungeon dungeon = fixture(deck_of(deck_cards, 10), room, ROOM_SIZE, no_cards, 0, false);
+  Dungeon dungeon = fixture(cards_as_deck(deck_cards, 10), room, ROOM_SIZE, no_cards, 0, false);
 
   for (size_t index = 0; index < ROOM_SIZE; index++) {
     CHECK(can_engage_card(dungeon, room[index]));
   }
-  CHECK(!can_engage_card(dungeon, CARD16(29)));
+  CHECK(!can_engage_card(dungeon, CARD(29)));
 
   Dungeon next;
-  CHECK_EQ(dungeon_engage(dungeon, CARD16(29), &next), REASON_CANNOT_ENGAGE_CARD);
+  CHECK_EQ(dungeon_engage(dungeon, CARD(29), &next), REASON_CANNOT_ENGAGE_CARD);
 
   /* The engaged card leaves the room, the rest keep their order, and the engagement is recorded. */
   CHECK_EQ(dungeon_engage(dungeon, room[1], &next), REASON_OK);
@@ -503,7 +545,7 @@ static void test_engaging_more_than_three_cards(void) {
   Card room[ROOM_SIZE];
   fixture_room(room);
   Card engaged[ENGAGEMENTS_PER_ROOM] = {room[2], room[0], room[3]};
-  Dungeon full = fixture(deck_of(deck_cards, 10), room, ROOM_SIZE, engaged, ENGAGEMENTS_PER_ROOM,
+  Dungeon full = fixture(cards_as_deck(deck_cards, 10), room, ROOM_SIZE, engaged, ENGAGEMENTS_PER_ROOM,
                          false);
 
   /* A room only has so many cards to engage. */
@@ -515,9 +557,9 @@ static void test_engaging_more_than_three_cards(void) {
 static void test_completing_a_room(void) {
   Card deck_cards[10];
   spades_run(deck_cards, 10);
-  Card room[1] = {CARD16(39)};
-  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(13), CARD16(04)};
-  Dungeon ready = fixture(deck_of(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, true);
+  Card room[1] = {CARD(39)};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD(22), CARD(13), CARD(04)};
+  Dungeon ready = fixture(cards_as_deck(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, true);
 
   CHECK(can_complete_room(ready));
   Dungeon next;
@@ -544,31 +586,31 @@ static void test_completing_a_room(void) {
 static void test_completing_a_room_needs_the_deck_and_three_engagements(void) {
   Card deck_cards[10];
   spades_run(deck_cards, 10);
-  Card room[1] = {CARD16(39)};
-  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(13), CARD16(04)};
+  Card room[1] = {CARD(39)};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD(22), CARD(13), CARD(04)};
 
   Card short_deck[2];
   spades_run(short_deck, 2);
 
   /* Two cards engaged is not three. */
-  Dungeon two = fixture(deck_of(deck_cards, 10), room, 1, engaged, 2, false);
+  Dungeon two = fixture(cards_as_deck(deck_cards, 10), room, 1, engaged, 2, false);
   CHECK(!can_complete_room(two));
   Dungeon next;
   CHECK_EQ(dungeon_complete(two, &next), REASON_CANNOT_COMPLETE_ROOM);
 
   /* A deck that cannot deal the next room cannot complete one either. */
-  Dungeon starving = fixture(deck_of(short_deck, 2), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false);
+  Dungeon starving = fixture(cards_as_deck(short_deck, 2), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false);
   CHECK(!can_complete_room(starving));
   CHECK_EQ(dungeon_complete(starving, &next), REASON_CANNOT_COMPLETE_ROOM);
 
-  Dungeon empty_deck = fixture(deck_of(short_deck, 0), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false);
+  Dungeon empty_deck = fixture(cards_as_deck(short_deck, 0), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false);
   CHECK(!can_complete_room(empty_deck));
   CHECK_EQ(dungeon_complete(empty_deck, &next), REASON_CANNOT_COMPLETE_ROOM);
 }
 
-/* A player with hit points, a weapon card and whatever is attached to it. The rank 0 card is no
- * weapon at all, which is what a struct that cannot be absent has to make do with. */
-#define NO_WEAPON CARD16(00)
+/* A player with hit points, a weapon card and whatever is attached to it. The zero byte is no
+ * weapon at all, which is what a slot that cannot be absent has to spell empty. */
+#define NO_WEAPON NO_CARD
 
 static Player player_at(uint8_t health, Card weapon_card, const Card attached[],
                         size_t attached_length) {
@@ -583,7 +625,7 @@ static Player player_at(uint8_t health, Card weapon_card, const Card attached[],
 }
 
 static void test_a_player_starts_at_full_health(void) {
-  Player player = create_player();
+  Player player = healthy_player();
 
   CHECK_EQ(INITIAL_HEALTH, MAX_HEALTH);
   CHECK_EQ(player.health, MAX_HEALTH);
@@ -600,118 +642,118 @@ static void test_hit_points_are_capped_and_floored(void) {
 }
 
 static void test_equipping_a_weapon_discards_the_old_one(void) {
-  Card attached[1] = {CARD16(06)};
-  Player equipped = player_at(MAX_HEALTH, CARD16(14), attached, 1);
+  Card attached[1] = {CARD(06)};
+  Player equipped = player_at(MAX_HEALTH, CARD(14), attached, 1);
 
-  Player fresh = equip_weapon(create_player(), CARD16(17));
+  Player fresh = equipped_with(healthy_player(), CARD(17));
   CHECK_EQ(fresh.health, MAX_HEALTH);
   CHECK(weapon_is_equipped(fresh.weapon));
-  CHECK_CARD(fresh.weapon.card, CARD16(17));
+  CHECK_CARD(fresh.weapon.card, CARD(17));
   CHECK_EQ(fresh.weapon.attached_length, 0u);
 
   /* The weapon the card replaces goes, and the monsters attached to it go with it. */
-  Player replaced = equip_weapon(equipped, CARD16(19));
-  CHECK_CARD(replaced.weapon.card, CARD16(19));
+  Player replaced = equipped_with(equipped, CARD(19));
+  CHECK_CARD(replaced.weapon.card, CARD(19));
   CHECK_EQ(replaced.weapon.attached_length, 0u);
 }
 
 static void test_a_weapon_is_used_against_what_it_can_still_be_used_against(void) {
-  Card none[1];
-  Weapon fresh = player_at(MAX_HEALTH, CARD16(14), none, 0).weapon;
-  CHECK(can_fight_with_weapon(fresh, CARD16(3E)));
+  Card none[1] = {NO_CARD};
+  Weapon fresh = player_at(MAX_HEALTH, CARD(14), none, 0).weapon;
+  CHECK(can_fight_with_weapon(fresh, CARD(3E)));
 
-  Card clubs_6[1] = {CARD16(06)};
-  Weapon used = player_at(MAX_HEALTH, CARD16(14), clubs_6, 1).weapon;
-  CHECK(can_fight_with_weapon(used, CARD16(35)));
-  CHECK(!can_fight_with_weapon(used, CARD16(36)));
-  CHECK(!can_fight_with_weapon(used, CARD16(37)));
+  Card clubs_6[1] = {CARD(06)};
+  Weapon used = player_at(MAX_HEALTH, CARD(14), clubs_6, 1).weapon;
+  CHECK(can_fight_with_weapon(used, CARD(35)));
+  CHECK(!can_fight_with_weapon(used, CARD(36)));
+  CHECK(!can_fight_with_weapon(used, CARD(37)));
 
   /* Every monster attached to the weapon narrows it, not only the last one. */
-  Card attached[2] = {CARD16(06), CARD16(35)};
-  Weapon worn = player_at(MAX_HEALTH, CARD16(14), attached, 2).weapon;
-  CHECK(can_fight_with_weapon(worn, CARD16(04)));
-  CHECK(!can_fight_with_weapon(worn, CARD16(05)));
+  Card attached[2] = {CARD(06), CARD(35)};
+  Weapon worn = player_at(MAX_HEALTH, CARD(14), attached, 2).weapon;
+  CHECK(can_fight_with_weapon(worn, CARD(04)));
+  CHECK(!can_fight_with_weapon(worn, CARD(05)));
 }
 
 static void test_fighting_a_monster(void) {
-  Player player = create_player();
-  Card none[1];
+  Player player = healthy_player();
+  Card none[1] = {NO_CARD};
 
   Player fought;
-  fight_monster(player, CARD16(36), false, &fought);
+  fight_monster(player, CARD(36), false, &fought);
   CHECK_EQ(fought.health, 14u);
 
   /* Being asked to use a weapon that is not equipped does not conjure one. */
-  fight_monster(player, CARD16(36), true, &fought);
+  fight_monster(player, CARD(36), true, &fought);
   CHECK_EQ(fought.health, 14u);
   CHECK(!weapon_is_equipped(fought.weapon));
 
   /* A weapon weaker than the monster is still a weapon: the damage cannot go below zero. */
-  Player with_ten = player_at(MAX_HEALTH, CARD16(1A), none, 0);
-  fight_monster(with_ten, CARD16(04), true, &fought);
+  Player with_ten = player_at(MAX_HEALTH, CARD(1A), none, 0);
+  fight_monster(with_ten, CARD(04), true, &fought);
   CHECK_EQ(fought.health, MAX_HEALTH);
 
   /* With the weapon the damage is the monster's rank less the weapon's, and the monster is
    * attached to the weapon. */
-  Player with_two = player_at(MAX_HEALTH, CARD16(12), none, 0);
-  fight_monster(with_two, CARD16(04), true, &fought);
+  Player with_two = player_at(MAX_HEALTH, CARD(12), none, 0);
+  fight_monster(with_two, CARD(04), true, &fought);
   CHECK_EQ(fought.health, 18u);
-  CHECK_CARD(fought.weapon.card, CARD16(12));
+  CHECK_CARD(fought.weapon.card, CARD(12));
   CHECK_EQ(fought.weapon.attached_length, 1u);
-  CHECK_CARD(fought.weapon.attached[0], CARD16(04));
+  CHECK_CARD(fought.weapon.attached[0], CARD(04));
 
   /* A weapon that cannot be used against this monster takes the full damage, and keeps whatever it
    * already had attached. */
-  Card clubs_6[1] = {CARD16(06)};
-  Player worn = player_at(MAX_HEALTH, CARD16(14), clubs_6, 1);
-  fight_monster(worn, CARD16(37), true, &fought);
+  Card clubs_6[1] = {CARD(06)};
+  Player worn = player_at(MAX_HEALTH, CARD(14), clubs_6, 1);
+  fight_monster(worn, CARD(37), true, &fought);
   CHECK_EQ(fought.health, 13u);
-  CHECK_CARD(fought.weapon.card, CARD16(14));
+  CHECK_CARD(fought.weapon.card, CARD(14));
   CHECK_EQ(fought.weapon.attached_length, 1u);
-  CHECK_CARD(fought.weapon.attached[0], CARD16(06));
+  CHECK_CARD(fought.weapon.attached[0], CARD(06));
 
   /* Fighting without the weapon leaves the weapon alone. */
-  Player with_four = player_at(MAX_HEALTH, CARD16(14), none, 0);
-  fight_monster(with_four, CARD16(36), false, &fought);
+  Player with_four = player_at(MAX_HEALTH, CARD(14), none, 0);
+  fight_monster(with_four, CARD(36), false, &fought);
   CHECK_EQ(fought.health, 14u);
-  CHECK_CARD(fought.weapon.card, CARD16(14));
+  CHECK_CARD(fought.weapon.card, CARD(14));
   CHECK_EQ(fought.weapon.attached_length, 0u);
 
   /* Every monster fought with the weapon is attached to it, in the order they were fought. */
-  Player with_ten_full = player_at(MAX_HEALTH, CARD16(1A), none, 0);
+  Player with_ten_full = player_at(MAX_HEALTH, CARD(1A), none, 0);
   Player second;
-  fight_monster(with_ten_full, CARD16(35), true, &fought);
-  fight_monster(fought, CARD16(04), true, &second);
+  fight_monster(with_ten_full, CARD(35), true, &fought);
+  fight_monster(fought, CARD(04), true, &second);
   CHECK_EQ(second.health, MAX_HEALTH);
   CHECK_EQ(second.weapon.attached_length, 2u);
-  CHECK_CARD(second.weapon.attached[0], CARD16(35));
-  CHECK_CARD(second.weapon.attached[1], CARD16(04));
+  CHECK_CARD(second.weapon.attached[0], CARD(35));
+  CHECK_CARD(second.weapon.attached[1], CARD(04));
 
   /* Hit points are floored at 0, and 0 hit points ends the game. */
   Player hurt = player_at(8, NO_WEAPON, none, 0);
-  fight_monster(hurt, CARD16(3E), false, &fought);
+  fight_monster(hurt, CARD(3E), false, &fought);
   CHECK_EQ(fought.health, 0u);
 }
 
 static void test_a_potion_heals_up_to_the_cap(void) {
-  Card none[1];
+  Card none[1] = {NO_CARD};
   Player drunk;
 
-  drink_potion(player_at(8, NO_WEAPON, none, 0), CARD16(27), &drunk);
+  drink_potion(player_at(8, NO_WEAPON, none, 0), CARD(27), &drunk);
   CHECK_EQ(drunk.health, 15u);
-  drink_potion(player_at(18, NO_WEAPON, none, 0), CARD16(2A), &drunk);
+  drink_potion(player_at(18, NO_WEAPON, none, 0), CARD(2A), &drunk);
   CHECK_EQ(drunk.health, MAX_HEALTH);
-  drink_potion(player_at(MAX_HEALTH, NO_WEAPON, none, 0), CARD16(22), &drunk);
+  drink_potion(player_at(MAX_HEALTH, NO_WEAPON, none, 0), CARD(22), &drunk);
   CHECK_EQ(drunk.health, MAX_HEALTH);
   /* A potion is not a weapon, and drinking one does not put the player in one. */
   CHECK(!weapon_is_equipped(drunk.weapon));
 }
 
 static void test_zero_hit_points_end_the_game(void) {
-  Card none[1];
+  Card none[1] = {NO_CARD};
   CHECK(is_dead(player_at(0, NO_WEAPON, none, 0)));
   CHECK(!is_dead(player_at(1, NO_WEAPON, none, 0)));
-  CHECK(!is_dead(create_player()));
+  CHECK(!is_dead(healthy_player()));
 }
 
 /** A game out of a dungeon, a player and whether this room's potion is drunk. */
@@ -728,21 +770,22 @@ static Game scenario(Dungeon dungeon, Player player, bool potion_drunk) {
 static Dungeon default_dungeon(void) {
   Card deck_cards[10];
   spades_run(deck_cards, 10);
-  Card room[ROOM_SIZE] = {CARD16(22), CARD16(04), CARD16(15), CARD16(39)};
-  Card none[1];
-  return fixture(deck_of(deck_cards, 10), room, ROOM_SIZE, none, 0, false);
+  Card room[ROOM_SIZE] = {CARD(22), CARD(04), CARD(15), CARD(39)};
+  Card none[1] = {NO_CARD};
+  return fixture(cards_as_deck(deck_cards, 10), room, ROOM_SIZE, none, 0, false);
 }
 
 static Game scenario_with_player(Player player) { return scenario(default_dungeon(), player, false); }
-static Game scenario_with_dungeon(Dungeon dungeon) { return scenario(dungeon, create_player(), false); }
+static Game scenario_with_dungeon(Dungeon dungeon) { return scenario(dungeon, healthy_player(), false); }
 static Game scenario_with_potion_drunk(bool potion_drunk) {
-  return scenario(default_dungeon(), create_player(), potion_drunk);
+  return scenario(default_dungeon(), healthy_player(), potion_drunk);
 }
 
 static void test_create_game_deals_the_first_room(void) {
   Card cards[SCOUNDREL_DECK_SIZE];
   size_t length = build_scoundrel_deck(cards);
-  Game game = create_game(deck_of(cards, length));
+  Game game;
+  create_game(cards_as_deck(cards, length), &game);
 
   CHECK_EQ(game.dungeon.room_length, ROOM_SIZE);
   for (size_t index = 0; index < ROOM_SIZE; index++) {
@@ -755,68 +798,68 @@ static void test_create_game_deals_the_first_room(void) {
 }
 
 static void test_engaging_a_card_applies_its_effect(void) {
-  Card none[1];
+  Card none[1] = {NO_CARD};
   Player hurt = player_at(15, NO_WEAPON, none, 0);
   Game next;
 
   /* The first potion of a room heals. */
-  CHECK_EQ(game_engage_card(scenario_with_player(hurt), CARD16(22), false, &next), REASON_OK);
+  CHECK_EQ(game_engage_card(scenario_with_player(hurt), CARD(22), false, &next), REASON_OK);
   CHECK_EQ(next.player.health, 17u);
   CHECK(next.potion_drunk);
-  CHECK_CARD(next.dungeon.engaged[0], CARD16(22));
+  CHECK_CARD(next.dungeon.engaged[0], CARD(22));
 
   /* A second potion in the same room is engaged and discarded. */
   Game drunk = scenario(default_dungeon(), hurt, true);
-  CHECK_EQ(game_engage_card(drunk, CARD16(22), false, &next), REASON_OK);
+  CHECK_EQ(game_engage_card(drunk, CARD(22), false, &next), REASON_OK);
   CHECK_EQ(next.player.health, 15u);
   CHECK_EQ(next.dungeon.engaged_length, 1u);
 
   /* A weapon is equipped, and the one it replaces goes with the monsters attached to it. */
-  Card attached[1] = {CARD16(06)};
-  Player wearing = player_at(MAX_HEALTH, CARD16(14), attached, 1);
-  CHECK_EQ(game_engage_card(scenario_with_player(wearing), CARD16(15), false, &next), REASON_OK);
-  CHECK_CARD(next.player.weapon.card, CARD16(15));
+  Card attached[1] = {CARD(06)};
+  Player wearing = player_at(MAX_HEALTH, CARD(14), attached, 1);
+  CHECK_EQ(game_engage_card(scenario_with_player(wearing), CARD(15), false, &next), REASON_OK);
+  CHECK_CARD(next.player.weapon.card, CARD(15));
   CHECK_EQ(next.player.weapon.attached_length, 0u);
 
   /* A monster deals its rank, less the rank of a weapon that can be used against it. */
-  CHECK_EQ(game_engage_card(scenario_with_player(hurt), CARD16(04), false, &next), REASON_OK);
+  CHECK_EQ(game_engage_card(scenario_with_player(hurt), CARD(04), false, &next), REASON_OK);
   CHECK_EQ(next.player.health, 11u);
 
-  Player with_two = player_at(MAX_HEALTH, CARD16(12), none, 0);
-  CHECK_EQ(game_engage_card(scenario_with_player(with_two), CARD16(04), true, &next), REASON_OK);
+  Player with_two = player_at(MAX_HEALTH, CARD(12), none, 0);
+  CHECK_EQ(game_engage_card(scenario_with_player(with_two), CARD(04), true, &next), REASON_OK);
   CHECK_EQ(next.player.health, 18u);
-  CHECK_CARD(next.player.weapon.card, CARD16(12));
-  CHECK_CARD(next.player.weapon.attached[0], CARD16(04));
+  CHECK_CARD(next.player.weapon.card, CARD(12));
+  CHECK_CARD(next.player.weapon.attached[0], CARD(04));
 
   /* Only the cards of the room can be engaged, and each of them once. */
   Game game = scenario_with_player(hurt);
-  CHECK(!game_can_engage_card(game, CARD16(27)));
-  CHECK_EQ(game_engage_card(game, CARD16(27), false, &next), REASON_CANNOT_ENGAGE_CARD);
-  CHECK_EQ(game_engage_card(game, CARD16(22), false, &next), REASON_OK);
-  CHECK(!game_can_engage_card(next, CARD16(22)));
-  CHECK_EQ(game_engage_card(next, CARD16(22), false, &next), REASON_CANNOT_ENGAGE_CARD);
+  CHECK(!game_can_engage_card(game, CARD(27)));
+  CHECK_EQ(game_engage_card(game, CARD(27), false, &next), REASON_CANNOT_ENGAGE_CARD);
+  CHECK_EQ(game_engage_card(game, CARD(22), false, &next), REASON_OK);
+  CHECK(!game_can_engage_card(next, CARD(22)));
+  CHECK_EQ(game_engage_card(next, CARD(22), false, &next), REASON_CANNOT_ENGAGE_CARD);
 }
 
 static void test_the_game_is_lost_at_zero_hit_points(void) {
-  Card none[1];
+  Card none[1] = {NO_CARD};
   Game dead = scenario_with_player(player_at(0, NO_WEAPON, none, 0));
   CHECK_EQ(game_status(dead), STATUS_LOST);
 
   /* A dead player has no moves, however ready the room in front of them is. */
   Card deck_cards[10];
   spades_run(deck_cards, 10);
-  Card room[1] = {CARD16(39)};
-  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(04), CARD16(15)};
+  Card room[1] = {CARD(39)};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD(22), CARD(04), CARD(15)};
   Game ready = scenario_with_dungeon(
-      fixture(deck_of(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false));
+      fixture(cards_as_deck(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false));
   ready.player = player_at(0, NO_WEAPON, none, 0);
   CHECK_EQ(game_status(ready), STATUS_LOST);
-  CHECK(!game_can_engage_card(ready, CARD16(39)));
+  CHECK(!game_can_engage_card(ready, CARD(39)));
   CHECK(!game_can_avoid_room(ready));
   CHECK(!game_can_complete_room(ready));
 
   Game next;
-  CHECK_EQ(game_engage_card(ready, CARD16(39), false, &next), REASON_GAME_IS_OVER);
+  CHECK_EQ(game_engage_card(ready, CARD(39), false, &next), REASON_GAME_IS_OVER);
   CHECK_EQ(game_avoid_room(ready, &next), REASON_GAME_IS_OVER);
   CHECK_EQ(game_complete_room(ready, &next), REASON_GAME_IS_OVER);
 }
@@ -826,24 +869,24 @@ static void test_the_game_is_won_when_the_deck_cannot_deal(void) {
   spades_run(short_deck, 2);
   Card deck_cards[3];
   spades_run(deck_cards, 3);
-  Card room[1];
-  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(04), CARD16(15)};
+  Card room[1] = {NO_CARD};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD(22), CARD(04), CARD(15)};
 
   CHECK_EQ(game_status(scenario_with_dungeon(
-               fixture(deck_of(short_deck, 2), room, 0, engaged, ENGAGEMENTS_PER_ROOM, false))),
+               fixture(cards_as_deck(short_deck, 2), room, 0, engaged, ENGAGEMENTS_PER_ROOM, false))),
            STATUS_WON);
   CHECK_EQ(game_status(scenario_with_dungeon(
-               fixture(deck_of(deck_cards, 3), room, 0, engaged, ENGAGEMENTS_PER_ROOM, false))),
+               fixture(cards_as_deck(deck_cards, 3), room, 0, engaged, ENGAGEMENTS_PER_ROOM, false))),
            STATUS_PLAYING);
 
   /* Engaging the third card of a room that leaves nothing to deal wins the game, and a room that
    * cannot be dealt cannot be completed either. */
-  Card one[1] = {CARD16(15)};
-  Card two_engaged[2] = {CARD16(22), CARD16(04)};
+  Card one[1] = {CARD(15)};
+  Card two_engaged[2] = {CARD(22), CARD(04)};
   Game almost = scenario_with_dungeon(
-      fixture(deck_of(short_deck, 2), one, 1, two_engaged, 2, false));
+      fixture(cards_as_deck(short_deck, 2), one, 1, two_engaged, 2, false));
   Game next;
-  CHECK_EQ(game_engage_card(almost, CARD16(15), false, &next), REASON_OK);
+  CHECK_EQ(game_engage_card(almost, CARD(15), false, &next), REASON_OK);
   CHECK_EQ(game_status(next), STATUS_WON);
   CHECK_EQ(game_complete_room(next, &next), REASON_GAME_IS_OVER);
 }
@@ -877,10 +920,10 @@ static void test_avoiding_the_room_in_the_game(void) {
 static void test_completing_the_room_in_the_game(void) {
   Card deck_cards[10];
   spades_run(deck_cards, 10);
-  Card room[1] = {CARD16(39)};
-  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(04), CARD16(15)};
+  Card room[1] = {CARD(39)};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD(22), CARD(04), CARD(15)};
   Game ready = scenario_with_dungeon(
-      fixture(deck_of(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, true));
+      fixture(cards_as_deck(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, true));
 
   Game next;
   CHECK_EQ(game_complete_room(ready, &next), REASON_OK);
@@ -893,35 +936,35 @@ static void test_completing_the_room_in_the_game(void) {
 
   /* Without 3 cards engaged, there is no room to complete. */
   Game two = scenario_with_dungeon(
-      fixture(deck_of(deck_cards, 10), room, 1, engaged, 2, false));
+      fixture(cards_as_deck(deck_cards, 10), room, 1, engaged, 2, false));
   CHECK(!game_can_complete_room(two));
   CHECK_EQ(game_complete_room(two, &next), REASON_CANNOT_COMPLETE_ROOM);
 }
 
 static void test_the_score_counts_the_monsters_left_behind(void) {
-  Card monsters[4] = {CARD16(32), CARD16(03), CARD16(15), CARD16(24)};
-  Card keep[1] = {CARD16(39)};
-  Card none[1];
+  Card monsters[4] = {CARD(32), CARD(03), CARD(15), CARD(24)};
+  Card keep[1] = {CARD(39)};
+  Card none[1] = {NO_CARD};
   Game in_play = scenario_with_dungeon(
-      fixture(deck_of(monsters, 4), keep, 1, none, 0, false));
+      fixture(cards_as_deck(monsters, 4), keep, 1, none, 0, false));
   CHECK_EQ(score(in_play), -5);
 
-  Card mixed[3] = {CARD16(19), CARD16(2A), CARD16(32)};
-  Game potions = scenario_with_dungeon(fixture(deck_of(mixed, 3), keep, 1, none, 0, false));
+  Card mixed[3] = {CARD(19), CARD(2A), CARD(32)};
+  Game potions = scenario_with_dungeon(fixture(cards_as_deck(mixed, 3), keep, 1, none, 0, false));
   CHECK_EQ(score(potions), -2);
 
   /* Winning rewards the player with the hit points they have left. */
-  Card two_monsters[2] = {CARD16(32), CARD16(03)};
-  Card empty[1];
-  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(04), CARD16(15)};
-  Game won = scenario(fixture(deck_of(two_monsters, 2), empty, 0, engaged, ENGAGEMENTS_PER_ROOM, false),
+  Card two_monsters[2] = {CARD(32), CARD(03)};
+  Card empty[1] = {NO_CARD};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD(22), CARD(04), CARD(15)};
+  Game won = scenario(fixture(cards_as_deck(two_monsters, 2), empty, 0, engaged, ENGAGEMENTS_PER_ROOM, false),
                       player_at(8, NO_WEAPON, none, 0), false);
   CHECK_EQ(game_status(won), STATUS_WON);
   CHECK_EQ(score(won), 3);
 
   /* A lost game gets no prize for hit points it does not have. */
   Game lost = scenario(
-      fixture(deck_of(two_monsters, 2), keep, 1, none, 0, false), player_at(0, NO_WEAPON, none, 0),
+      fixture(cards_as_deck(two_monsters, 2), keep, 1, none, 0, false), player_at(0, NO_WEAPON, none, 0),
       false);
   CHECK_EQ(score(lost), -5);
 }

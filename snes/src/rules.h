@@ -6,6 +6,24 @@
  * The cartridge compiler is older than the host one: 816-tcc has no _Static_assert, and no
  * declaration in the first clause of a for, which is why a static check is a typedef here and why
  * loop counters are declared before their loop. TOOLCHAIN.md records what the compiler accepts.
+ *
+ * The other thing the cartridge compiler has is a 65816 assembler that addresses the stack of a
+ * function through one label, with 8 bit displacements. A struct the size of the deck is bigger
+ * than that room, so the rules hold their state the way the cartridge can address it:
+ *
+ * - an aggregate (a deck, a dungeon, a player, a game) is never returned by value: every one of
+ *   them comes out through an out parameter, because returning one makes the caller keep a copy of
+ *   it in its own stack frame;
+ * - a function that takes an aggregate by value keeps no aggregate of its own in its frame: the
+ *   parameter is read and the result is written into the out parameter, because a local copy puts
+ *   every access to the parameter past the displacement the assembler can encode;
+ * - a function that hands an aggregate on, or hands back a field of one, names what it hands on in
+ *   a local: a function the compiler gives no frame at all gets no label for the assembler to
+ *   address its parameters through, and that is an unresolved reference at link time. A field is
+ *   named with `volatile` so the compiler cannot hold it in a register instead, an aggregate needs
+ *   no qualifier because the compiler has nowhere to put a copy of it but the frame.
+ *
+ * TOOLCHAIN.md records the assembler and linker errors that were the measurement for that.
  */
 #ifndef SCOUNDREL_RULES_H
 #define SCOUNDREL_RULES_H

@@ -26,21 +26,22 @@ typedef struct {
 } Game;
 
 /** A game starts with a shuffled deck, a healthy player and nothing drunk. */
-Game create_game(Deck shuffled_deck);
+void create_game(Deck shuffled_deck, Game *out);
 
 /** The game is lost at 0 hit points, won when the deck cannot deal the next room. */
 GameStatus game_status(Game game);
 
 /** The player may only act while the game is still being played. */
 bool game_can_avoid_room(Game game);
-Reason game_avoid_room(Game game, Game *next);
 bool game_can_engage_card(Game game, Card card);
-/** Engages one of the room's cards and applies its effect: the first potion of a room heals, a
- * weapon is equipped, a monster deals damage, and the weapon asked for is used on it if the weapon
- * can be used against that monster. */
-Reason game_engage_card(Game game, Card card, bool use_weapon, Game *next);
 bool game_can_complete_room(Game game);
-/** The engaged cards leave the game, a new room is dealt and the next potion is free. */
+/** The three actions below refuse what the player may not do, and write what they do into the game
+ * they hand back: engaging a card applies its effect (the first potion of a room heals, a weapon is
+ * equipped, a monster deals damage, and the weapon asked for is used on it if the weapon can be used
+ * against that monster), avoiding a room sends it to the bottom of the deck, and completing a room
+ * takes the engaged cards out of the game and deals the next one. */
+Reason game_avoid_room(Game game, Game *next);
+Reason game_engage_card(Game game, Card card, bool use_weapon, Game *next);
 Reason game_complete_room(Game game, Game *next);
 
 /** The monsters left in the deck count against the player, and winning rewards them with their

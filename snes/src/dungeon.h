@@ -36,7 +36,7 @@ typedef struct {
 } Dungeon;
 
 /** Deals the room of 4 cards from the top of a shuffled deck. */
-Dungeon create_dungeon(Deck deck);
+void create_dungeon(Deck deck, Dungeon *out);
 
 /** The player may not avoid a room after avoiding one. */
 bool can_avoid_room(Dungeon dungeon);
