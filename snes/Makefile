@@ -1,51 +1,66 @@
 # Scoundrel SNES port. Two builds, one rules module:
 #
-#   make            host build: logic unit tests plus the shared fixture run
+#   make            host build: logic unit tests, plus the shared scenarios when they are present
 #   make test       same as the default
 #   make rom        the cartridge ROM, needs PVSNESLIB_HOME
+#   make fmt        format the C sources in place, needs clang-format
 #   make clean      remove build outputs
 #
 # The host build is the one that matters day to day: it compiles src/*.c and tests/*.c with the
 # host compiler, so the rules can be changed and proven without a 65816 toolchain.
 
 CC ?= cc
+CLANG_FORMAT ?= clang-format
 CFLAGS ?= -std=c17 -Wall -Wextra -Werror -pedantic -Isrc
 
 BUILD := build
 FIXTURES := fixtures/cases.txt
 SOURCES := $(wildcard src/*.c)
-TEST_SOURCES := $(wildcard tests/*.c)
-SNES_SOURCES := $(wildcard snes_src/*.c)
+HEADERS := $(wildcard src/*.h) tests/test.h
+UNIT_TEST := tests/unit_tests.c
+FIXTURE_RUNNER := tests/fixture_runner.c
+CART_SOURCES := $(wildcard cart/*.c)
 
 .PHONY: default test unit-test fixture-test rom clean fmt fmt-check
 
 default: test
 
-test: unit-test fixture-test
+test: unit-test $(if $(and $(wildcard $(FIXTURE_RUNNER)),$(wildcard $(FIXTURES))),fixture-test)
 
 unit-test: $(BUILD)/scoundrel-tests
 	./$(BUILD)/scoundrel-tests
 
+# The rules scenarios are shared with the TypeScript tests, so both implementations have to agree
+# on the same fixtures. Both files have to be present for the scenario run to mean anything.
 fixture-test: $(BUILD)/scoundrel-fixtures
 	./$(BUILD)/scoundrel-fixtures $(FIXTURES)
 
-# The tests compile the logic for the host. src/game's rules must never depend on the cartridge.
-$(BUILD)/scoundrel-tests: $(SOURCES) tests/unit_tests.c
+# The tests compile the logic for the host. The rules must never depend on the cartridge.
+$(BUILD)/scoundrel-tests: $(SOURCES) $(HEADERS) $(UNIT_TEST)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -DSCOUNDREL_HOST $(SOURCES) tests/unit_tests.c -o $@
+	$(CC) $(CFLAGS) -DSCOUNDREL_HOST $(SOURCES) $(UNIT_TEST) -o $@
 
-$(BUILD)/scoundrel-fixtures: $(SOURCES) tests/fixture_runner.c
+$(BUILD)/scoundrel-fixtures: $(SOURCES) $(HEADERS) $(FIXTURE_RUNNER)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -DSCOUNDREL_HOST $(SOURCES) tests/fixture_runner.c -o $@
+	$(CC) $(CFLAGS) -DSCOUNDREL_HOST $(SOURCES) $(FIXTURE_RUNNER) -o $@
+
+# Formatting. The rules module is read more than it is written, so it stays formatted for real.
+fmt:
+	@if command -v $(CLANG_FORMAT) >/dev/null; then $(CLANG_FORMAT) -i $(SOURCES) $(HEADERS) \
+	  $(UNIT_TEST) $(CART_SOURCES); else echo "clang-format is required: make fmt" >&2; exit 1; fi
+
+fmt-check:
+	@if command -v $(CLANG_FORMAT) >/dev/null; then $(CLANG_FORMAT) --dry-run --Werror $(SOURCES) $(HEADERS) \
+	  $(UNIT_TEST) $(CART_SOURCES); else echo "clang-format is required: make fmt-check" >&2; exit 1; fi
 
 # ROM build. Requires a PVSnesLib release: https://github.com/alekmaul/pvsneslib/releases/latest
 ifneq ($(PVSNESLIB_HOME),)
 rom: $(BUILD)/scoundrel.sfc
 	@sha256sum $@ || shasum -a 256 $@
 
-$(BUILD)/scoundrel.sfc: $(SOURCES) $(SNES_SOURCES) snes_src/main.c snes.mk
+$(BUILD)/scoundrel.sfc: $(SOURCES) $(HEADERS) $(CART_SOURCES) snes.mk
 	@mkdir -p $(BUILD)
-	$(MAKE) -f snes.mk SNES_SOURCES="$(SNES_SOURCES)"
+	$(MAKE) -f snes.mk
 else
 rom:
 	@echo "PVSNESLIB_HOME is not set. Install a PVSnesLib release and export PVSNESLIB_HOME."
