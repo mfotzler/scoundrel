@@ -1,0 +1,7 @@
+build/
+*.sfc
+*.smd
+*.smc
+*.map
+*.sym
+*.o
