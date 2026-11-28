@@ -25,11 +25,26 @@ commands above. The `Makefile` takes any host compiler: `make -C snes test CC=cl
 
 Current results:
 
-| Gate                     | Result                                                               |
-| ------------------------ | -------------------------------------------------------------------- |
-| `make -C snes test`      | green, `-Wall -Wextra -Werror -pedantic -std=c17`, 365 checks        |
-| `make -C snes mutation`  | green, 14 of 14 cards mutants killed, source tree checksum unchanged |
-| `make -C snes fmt-check` | not run yet: `clang-format` is not in the `gcc` image either         |
+| Gate                     | Result                                                           |
+| ------------------------ | ---------------------------------------------------------------- |
+| `make -C snes test`      | green, `-Wall -Wextra -Werror -pedantic -std=c17`, 151799 checks |
+| `make -C snes mutation`  | green, 34 of 34 mutants killed, source tree checksum unchanged   |
+| `make -C snes fmt-check` | not run yet: `clang-format` is not in the `gcc` image either     |
+
+## Measurements behind the rules
+
+Numbers that were measured rather than assumed, because the register and the shuffle are the two
+parts of the port no one can inspect by eye on a cartridge.
+
+| Measured                                       | Finding                                                                                                                                                                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The 16 bit shift register's taps               | `0xB400` (taps 16, 14, 13, 11) cycles through all 65535 non zero states. The sparsest maximal taps found by brute force need four taps; the familiar `0xACCC` and `0xB34D` have no full period under this register's bit conventions.                              |
+| Steps of the register spent per shuffle draw   | One byte per draw leaves every seat in the deck between 0% and 235% of its own average over 8000 deals. Seven steps or more fixes that, and 13 steps is the best of the candidates tried: every seat between 75% and 124%.                                         |
+| The steps per draw and the register's period   | The number spent per draw has to be coprime with 65535 or a draw samples only part of the sequence: 15 steps spreads the index by 62%, 10 steps by 24%, 9 steps by 14%, and 13 steps, which shares nothing, by 3%.                                                 |
+| A shuffle with an off by one in its swap range | Excluding the card a swap could pick for itself turns Fisher-Yates into Sattolo's algorithm, which never leaves a card where it started. About 1300 of 2000 deals do leave one, and the test that counts them is what tells that bug apart from a working shuffle. |
+
+Nothing here is a claim about the cartridge yet: the numbers above are host measurements of the
+rules module.
 
 ## SNES toolchain: not verified
 

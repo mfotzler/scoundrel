@@ -57,7 +57,7 @@ tested without ever flashing a cartridge.
 
 ## Status
 
-Rules module: `cards` is ported and covered, and its checked-in mutants are killed. `deck`,
+Rules module: `cards` and `deck` are ported and covered, and their checked-in mutants are killed.
 `dungeon`, `player` and `game` are open, in that order, each against the same host test harness.
 
 Shared scenarios: the fixture file, its C runner and the TypeScript test that reads it are all open
