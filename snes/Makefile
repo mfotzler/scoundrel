@@ -21,6 +21,7 @@ HEADERS := $(wildcard src/*.h) tests/test.h
 UNIT_TEST := tests/unit_tests.c
 FIXTURE_RUNNER := tests/fixture_runner.c
 CART_SOURCES := $(wildcard cart/*.c)
+CART_HEADERS := $(wildcard cart/*.h)
 # The name the toolchain gives the ROM, which snes.mk is what sets.
 ROM := $(BUILD)/rom/scoundrel.sfc
 
@@ -69,11 +70,11 @@ rom: $(ROM)
 # The toolchain compiles next to the sources and links in the directory it is run from, so the
 # cartridge is staged into build/rom in the layout of a PVSnesLib project: Makefile, src, and
 # src/cart. The toolchain runs a nested plain make, which is why the makefile is staged as Makefile.
-$(ROM): $(SOURCES) $(HEADERS) $(CART_SOURCES) snes.mk
+$(ROM): $(SOURCES) $(HEADERS) $(CART_SOURCES) $(CART_HEADERS) snes.mk
 	@rm -rf $(BUILD)/rom
 	@mkdir -p $(BUILD)/rom/src/cart
 	cp $(SOURCES) $(HEADERS) $(BUILD)/rom/src/
-	cp $(CART_SOURCES) $(BUILD)/rom/src/cart/
+	cp $(CART_SOURCES) $(CART_HEADERS) $(BUILD)/rom/src/cart/
 	cp snes.mk $(BUILD)/rom/Makefile
 	$(MAKE) -C $(BUILD)/rom
 else
