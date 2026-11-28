@@ -12,3 +12,23 @@ the scoundrel deck size is wrong	s/#define SCOUNDREL_DECK_SIZE 44/#define SCOUND
 the suit labels are swapped	s/"clubs", "diamonds", "hearts", "spades"/"clubs", "diamonds", "spades", "hearts"/	src/cards.c
 the face labels are swapped	s/"jack", "queen", "king", "ace"/"jack", "king", "queen", "ace"/	src/cards.c
 cards pack rank in the high nibble	s/<< 4) | card.rank/<< 2) | card.rank/	src/cards.h
+the register taps are one bit wrong	s/#define LFSR_TAPS 0xB400u/#define LFSR_TAPS 0xB401u/	src/deck.c
+the register feeds back with or	s/rng->state \^= LFSR_TAPS;/rng->state |= LFSR_TAPS;/	src/deck.c
+the register rotates instead of shifting	s/rng->state >>= 1;/rng->state = (uint16_t)((rng->state >> 1) | (uint16_t)(rng->state << 15));/	src/deck.c
+the register taps the wrong bit	s/rng->state & 1u;/rng->state & 2u;/	src/deck.c
+the feedback bit is inverted	s/if (feedback) {/if (!feedback) {/	src/deck.c
+a zero seed is left at zero	s/#define LFSR_SEED_ZERO 0x008Du/#define LFSR_SEED_ZERO 0x0000u/	src/deck.c
+the seed is chosen backwards	s/rng.state = seed == 0 ? LFSR_SEED_ZERO : seed;/rng.state = seed != 0 ? LFSR_SEED_ZERO : seed;/	src/deck.c
+the draw spends a non coprime number of steps	s/#define RNG_STEPS_PER_DRAW 13u/#define RNG_STEPS_PER_DRAW 15u/	src/deck.c
+the draw spends a single step	s/#define RNG_STEPS_PER_DRAW 13u/#define RNG_STEPS_PER_DRAW 1u/	src/deck.c
+the rejection redraws one value too many	s/} while (raw >= limit);/} while (raw > limit);/	src/deck.c
+the rejection limit is over the raw range	s/(unsigned)bound <= 255u/(unsigned)bound <= 300u/	src/deck.c
+the index is reduced only once	s/while (raw >= bound) {/if (raw >= bound) {/	src/deck.c
+the swap can never pick itself	s/(uint8_t)(index + 1))/(uint8_t)(index)/	src/deck.c
+the shuffle never swaps the top card	s/for (size_t index = length - 1; index > 0; index--) {/for (size_t index = length - 1; index > 1; index--) {/	src/deck.c
+the shuffle drops the card it lifted	s/cards\[index\] = cards\[swap_with\];/cards[index] = cards[index];/	src/deck.c
+the deck can draw one too many	s/return deck.length >= count;/return deck.length > count;/	src/deck.c
+the deck draws too many cards	s/size_t drawn = count < deck.length ? count : deck.length;/size_t drawn = count < deck.length ? deck.length : count;/	src/deck.c
+the deck leaves its own top cards	s/remaining.cards\[index\] = deck.cards\[drawn + index\];/remaining.cards[index] = deck.cards[index];/	src/deck.c
+the refill lands on top of the deck	s/bottom.cards\[deck.length + index\] = cards\[index\];/bottom.cards[index] = cards[index];/	src/deck.c
+the refill forgets the cards it took	s/bottom.length = deck.length + count;/bottom.length = count;/	src/deck.c
