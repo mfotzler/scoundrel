@@ -21,6 +21,8 @@ HEADERS := $(wildcard src/*.h) tests/test.h
 UNIT_TEST := tests/unit_tests.c
 FIXTURE_RUNNER := tests/fixture_runner.c
 CART_SOURCES := $(wildcard cart/*.c)
+# The name the toolchain gives the ROM, which snes.mk is what sets.
+ROM := $(BUILD)/rom/scoundrel.sfc
 
 .PHONY: default test unit-test fixture-test mutation rom clean fmt fmt-check
 
@@ -61,12 +63,19 @@ fmt-check:
 
 # ROM build. Requires a PVSnesLib release: https://github.com/alekmaul/pvsneslib/releases/latest
 ifneq ($(PVSNESLIB_HOME),)
-rom: $(BUILD)/scoundrel.sfc
-	@sha256sum $@ || shasum -a 256 $@
+rom: $(ROM)
+	@sha256sum $(ROM) || shasum -a 256 $(ROM)
 
-$(BUILD)/scoundrel.sfc: $(SOURCES) $(HEADERS) $(CART_SOURCES) snes.mk
-	@mkdir -p $(BUILD)
-	$(MAKE) -f snes.mk
+# The toolchain compiles next to the sources and links in the directory it is run from, so the
+# cartridge is staged into build/rom in the layout of a PVSnesLib project: Makefile, src, and
+# src/cart. The toolchain runs a nested plain make, which is why the makefile is staged as Makefile.
+$(ROM): $(SOURCES) $(HEADERS) $(CART_SOURCES) snes.mk
+	@rm -rf $(BUILD)/rom
+	@mkdir -p $(BUILD)/rom/src/cart
+	cp $(SOURCES) $(HEADERS) $(BUILD)/rom/src/
+	cp $(CART_SOURCES) $(BUILD)/rom/src/cart/
+	cp snes.mk $(BUILD)/rom/Makefile
+	$(MAKE) -C $(BUILD)/rom
 else
 rom:
 	@echo "PVSNESLIB_HOME is not set. Install a PVSnesLib release and export PVSNESLIB_HOME."
