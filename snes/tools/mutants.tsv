@@ -1,0 +1,14 @@
+is_removed uses > for the face rank	s/rank >= FACE_RANK/rank > FACE_RANK/	src/cards.c
+is_same_card drops the rank check	s/ && left.rank == right.rank//	src/cards.c
+is_same_card ignores the suit	s/left.suit == right.suit && left.rank/left.suit == right.suit || left.rank/	src/cards.c
+is_removed calls spades red	s/card.suit == SUIT_HEARTS/card.suit == SUIT_SPADES/	src/cards.c
+card_value is one less	s/{ return card.rank; }/{ return (uint8_t)(card.rank - 1u); }/	src/cards.c
+the full deck stops before the ace	s/rank <= MAX_RANK; rank++/rank < MAX_RANK; rank++/	src/cards.c
+the full deck skips a card	s/out\[index++\] =/out[index] =/	src/cards.c
+build_deck reverses the suit order	s/suit = SUIT_CLUBS; suit <= SUIT_SPADES; suit++/suit = SUIT_SPADES; suit >= SUIT_CLUBS; suit--/	src/cards.c
+FACE_RANK is 12	s/#define FACE_RANK 11/#define FACE_RANK 12/	src/cards.h
+MIN_RANK is 3	s/#define MIN_RANK 2/#define MIN_RANK 3/	src/cards.h
+the scoundrel deck size is wrong	s/#define SCOUNDREL_DECK_SIZE 44/#define SCOUNDREL_DECK_SIZE 45/	src/cards.h
+the suit labels are swapped	s/"clubs", "diamonds", "hearts", "spades"/"clubs", "diamonds", "spades", "hearts"/	src/cards.c
+the face labels are swapped	s/"jack", "queen", "king", "ace"/"jack", "king", "queen", "ace"/	src/cards.c
+cards pack rank in the high nibble	s/<< 4) | card.rank/<< 2) | card.rank/	src/cards.h

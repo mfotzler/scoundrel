@@ -2,6 +2,7 @@
 #
 #   make            host build: logic unit tests, plus the shared scenarios when they are present
 #   make test       same as the default
+#   make mutation   prove the tests fail when a rule is wrong (tools/mutants.tsv)
 #   make rom        the cartridge ROM, needs PVSNESLIB_HOME
 #   make fmt        format the C sources in place, needs clang-format
 #   make clean      remove build outputs
@@ -21,7 +22,7 @@ UNIT_TEST := tests/unit_tests.c
 FIXTURE_RUNNER := tests/fixture_runner.c
 CART_SOURCES := $(wildcard cart/*.c)
 
-.PHONY: default test unit-test fixture-test rom clean fmt fmt-check
+.PHONY: default test unit-test fixture-test mutation rom clean fmt fmt-check
 
 default: test
 
@@ -34,6 +35,11 @@ unit-test: $(BUILD)/scoundrel-tests
 # on the same fixtures. Both files have to be present for the scenario run to mean anything.
 fixture-test: $(BUILD)/scoundrel-fixtures
 	./$(BUILD)/scoundrel-fixtures $(FIXTURES)
+
+# Stryker stops at the port: there is no 65816 mutant generator, so wrong rules are checked in by
+# hand in tools/mutants.tsv and the suite has to fail when one of them is built.
+mutation:
+	./tools/mutate.sh
 
 # The tests compile the logic for the host. The rules must never depend on the cartridge.
 $(BUILD)/scoundrel-tests: $(SOURCES) $(HEADERS) $(UNIT_TEST)
