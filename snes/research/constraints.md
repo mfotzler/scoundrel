@@ -2,20 +2,20 @@
 
 ## The console
 
-| | Spec | Scoundrel needs |
-| --- | --- | --- |
-| CPU | Custom 5A22 (Ricoh), 16-bit 65c816 core, variable-speed bus, theoretical peak around 3.58 MHz, with hardware multiplication and division registers | A few hundred integer operations per player action. Nothing per frame except input and rendering. No co-processor: no SuperFX, no DSP1, no SA-1, no CX4. |
-| Work RAM | 128 KB | Live state: 44-card deck, 4-card room, 3-card engagement list, weapon plus attached monsters, health, one flag, RNG state. A few hundred bytes. VRAM and DMA staging will dominate, and that is a rendering concern. |
-| Cartridge ROM | 2-32 Mbit standard, custom address decoders to 48 Mbit (Star Ocean, Tales of Phantasia); LoROM/HiROM mappers, SlowROM/FastROM | Our data is 44 cards as ranks and suits plus fonts and menu text: comfortably under a megabyte, so the mapper choice is a build decision, not a design constraint. |
-| Video | 64 KB VRAM, 512+32 B OAM, 512 B CGRAM, 256 palette entries (BGR555), up to 256 colours on screen, 128 sprites (32 per scanline), modes 0-7 with 256x224 the common resolution | We need tiles, not sprites. A card is a 32x32 or 24x24 tile block (4 or 9 8x8 tiles), 44 unique cards plus a font plus menu chrome is a handful of 8x8 tile families. Sprites are only needed if the cards animate or are dragged. Mode 0/1 tile modes are the natural fit for the menus and the room layout. |
-| Sound | Sony SPC700 (about 1.024 MHz) with its own 64 KB shared sound RAM, 8-channel ADPCM | Optional. A card game can ship silent, or with one music loop and three or four samples (card flip, potion, damage, win). Music is a separate SPC700 build and asset pipeline; it is the item most likely to consume spare time. |
-| Input | Controller ports polled at the vertical blank, 8 directions plus A/B/X/Y/L/R, mouse and superscope supported | One player, four buttons is plenty: confirm, cancel, avoid, quit/menu. Turn-based, so no responsiveness problems and no need for precise timing. |
+|               | Spec                                                                                                                                                                          | Scoundrel needs                                                                                                                                                                                                                                                                                               |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CPU           | Custom 5A22 (Ricoh), 16-bit 65c816 core, variable-speed bus, theoretical peak around 3.58 MHz, with hardware multiplication and division registers                            | A few hundred integer operations per player action. Nothing per frame except input and rendering. No co-processor: no SuperFX, no DSP1, no SA-1, no CX4.                                                                                                                                                      |
+| Work RAM      | 128 KB                                                                                                                                                                        | Live state: 44-card deck, 4-card room, 3-card engagement list, weapon plus attached monsters, health, one flag, RNG state. A few hundred bytes. VRAM and DMA staging will dominate, and that is a rendering concern.                                                                                          |
+| Cartridge ROM | 2-32 Mbit standard, custom address decoders to 48 Mbit (Star Ocean, Tales of Phantasia); LoROM/HiROM mappers, SlowROM/FastROM                                                 | Our data is 44 cards as ranks and suits plus fonts and menu text: comfortably under a megabyte, so the mapper choice is a build decision, not a design constraint.                                                                                                                                            |
+| Video         | 64 KB VRAM, 512+32 B OAM, 512 B CGRAM, 256 palette entries (BGR555), up to 256 colours on screen, 128 sprites (32 per scanline), modes 0-7 with 256x224 the common resolution | We need tiles, not sprites. A card is a 32x32 or 24x24 tile block (4 or 9 8x8 tiles), 44 unique cards plus a font plus menu chrome is a handful of 8x8 tile families. Sprites are only needed if the cards animate or are dragged. Mode 0/1 tile modes are the natural fit for the menus and the room layout. |
+| Sound         | Sony SPC700 (about 1.024 MHz) with its own 64 KB shared sound RAM, 8-channel ADPCM                                                                                            | Optional. A card game can ship silent, or with one music loop and three or four samples (card flip, potion, damage, win). Music is a separate SPC700 build and asset pipeline; it is the item most likely to consume spare time.                                                                              |
+| Input         | Controller ports polled at the vertical blank, 8 directions plus A/B/X/Y/L/R, mouse and superscope supported                                                                  | One player, four buttons is plenty: confirm, cancel, avoid, quit/menu. Turn-based, so no responsiveness problems and no need for precise timing.                                                                                                                                                              |
 
 Sources: SNES specs (Wikibooks) https://en.wikibooks.org/wiki/Super_NES_Programming/SNES_Specs, SNESdev wiki https://snes.nesdev.org/wiki/SNESdev_Wiki, Wikipedia's hardware section.
 
 ## Where our current implementation meets the hardware
 
-**Floating point is the one porting trap in our code.** Our seeded shuffle is `createRandom`: a 32-bit LCG (`state * 1664525 + 1013904281`) divided by 4294967296 to give a float in [0,1). The SNES has multiply and divide *registers* — an 8-bit hardware multiplier and an unsigned divider — not floating point. `Math.floor(random() * (index + 1))` is a float multiply, not a bit operation, and doing it 44 times per new game is cheap on a PC and silly on a 65c816.
+**Floating point is the one porting trap in our code.** Our seeded shuffle is `createRandom`: a 32-bit LCG (`state * 1664525 + 1013904281`) divided by 4294967296 to give a float in [0,1). The SNES has multiply and divide _registers_ — an 8-bit hardware multiplier and an unsigned divider — not floating point. `Math.floor(random() * (index + 1))` is a float multiply, not a bit operation, and doing it 44 times per new game is cheap on a PC and silly on a 65c816.
 
 Fix, and it is a free win for determinism: replace the LCG-and-divide with a 16-bit xorshift or an LFSR, taking the low bits directly as an integer index. No floats, no 32-bit software multiply, no division, and the seed stays reproducible for golden tests.
 
@@ -27,15 +27,15 @@ Fix, and it is a free win for determinism: replace the LCG-and-divide with a 16-
 
 Our UI does three things that do not exist on a SNES: it prints unbounded lines of text, it reads a line of text, and it prints a running record of everything it printed.
 
-| Terminal today | SNES equivalent |
-| --- | --- |
-| `Room: 1. 2 of hearts (potion) 2. 4 of clubs ...` | A room of 3-4 card tiles plus a cursor tile, drawn on a tile layer. Text labels become font tiles. |
-| `Health: 17/20` | Status bar: heart icon plus digits, or a 20-pip health bar. |
-| `Weapon: 4 of diamonds (fought: 6 of clubs)` | Weapon card in a fixed slot, with attached monsters as a fan of small monster icons or a counter. |
-| `Fight 4 of clubs with your weapon? (y/n)` | A yes/no dialog (or a two-option button prompt) with the weapon card shown next to the monster. |
-| Numbers 1-4 to engage a card, `avoid`, `quit` | D-pad to move the cursor, A to engage, X for avoid, Y for the menu, B to back out. |
-| The whole history stays on screen | The screen is redrawn each frame; the transcript becomes a message box or a short-lived toast. |
-| Piping input, EOF ends the game | A closed terminal has no meaning. A gamepad never closes. Quitting is a menu item, and there is no such thing as EOF. |
+| Terminal today                                    | SNES equivalent                                                                                                       |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `Room: 1. 2 of hearts (potion) 2. 4 of clubs ...` | A room of 3-4 card tiles plus a cursor tile, drawn on a tile layer. Text labels become font tiles.                    |
+| `Health: 17/20`                                   | Status bar: heart icon plus digits, or a 20-pip health bar.                                                           |
+| `Weapon: 4 of diamonds (fought: 6 of clubs)`      | Weapon card in a fixed slot, with attached monsters as a fan of small monster icons or a counter.                     |
+| `Fight 4 of clubs with your weapon? (y/n)`        | A yes/no dialog (or a two-option button prompt) with the weapon card shown next to the monster.                       |
+| Numbers 1-4 to engage a card, `avoid`, `quit`     | D-pad to move the cursor, A to engage, X for avoid, Y for the menu, B to back out.                                    |
+| The whole history stays on screen                 | The screen is redrawn each frame; the transcript becomes a message box or a short-lived toast.                        |
+| Piping input, EOF ends the game                   | A closed terminal has no meaning. A gamepad never closes. Quitting is a menu item, and there is no such thing as EOF. |
 
 The design consequences are real and they are the project: how a room is laid out at 256x224, how 44 cards plus fonts plus menus fit in palettes (16 colours per tile palette, 256 entries total), how attached monsters are shown without cluttering the screen, and how the transcript ("You take 4 damage.", "4 of clubs is now attached to your weapon.") is delivered — as a message line, an animated number, a screen shake, or a sound.
 

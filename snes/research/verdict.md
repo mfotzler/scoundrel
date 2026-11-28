@@ -22,19 +22,19 @@ Why this specific combination:
 
 The other options, and why they lose:
 
-| Option | Why it loses for us |
-| --- | --- |
-| Stay in TypeScript, run it on SNES-class hardware | There is no 65816 JavaScript engine we could run a Node ESM module in. Retrochip-class devices (ARM Linux) are a different question, and there the port is nearly free. |
-| Official Nintendo SDK | DOS-era, assembly-only (`IS65`, `asm816`), needs the licence and the NDA, and the surviving tools are a sound pipeline more than a C toolchain. |
-| ca65 assembly only (`sneskit`, `libSFX`) | Best-in-class assembler, but hand-writing a 65816 version of our rules and UI is a rewrite with no test leverage, and our TS suite stops being the specification in any mechanical way. |
-| cc65 | cc65's C compiler targets the 6502 (NES); for 65816 it is an assembler. Attractive and wrong for this target. |
-| C# via DotnetSnes | Interesting proof that high-level languages target the SNES now. Too young, and it buys us a second UI abstraction on top of a tile renderer we have to design anyway. |
+| Option                                            | Why it loses for us                                                                                                                                                                     |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stay in TypeScript, run it on SNES-class hardware | There is no 65816 JavaScript engine we could run a Node ESM module in. Retrochip-class devices (ARM Linux) are a different question, and there the port is nearly free.                 |
+| Official Nintendo SDK                             | DOS-era, assembly-only (`IS65`, `asm816`), needs the licence and the NDA, and the surviving tools are a sound pipeline more than a C toolchain.                                         |
+| ca65 assembly only (`sneskit`, `libSFX`)          | Best-in-class assembler, but hand-writing a 65816 version of our rules and UI is a rewrite with no test leverage, and our TS suite stops being the specification in any mechanical way. |
+| cc65                                              | cc65's C compiler targets the 6502 (NES); for 65816 it is an assembler. Attractive and wrong for this target.                                                                           |
+| C# via DotnetSnes                                 | Interesting proof that high-level languages target the SNES now. Too young, and it buys us a second UI abstraction on top of a tile renderer we have to design anyway.                  |
 
 ## What I would tell you to spend the time on
 
 Roughly a fifth of the effort is the logic port (it is small, and we already have its tests written). The other four fifths is the UI as tiles, the art and fonts for 44 cards plus menus, and the parts of SNES programming that are not programming — palettes, tile maps, VRAM budgets, flashing a cartridge. That is the honest shape of the project: this is a graphics-and-inputs port with a one-day logic port stapled to the front of it.
 
-Two things we keep exactly as they are: the rules (the README *is* the port's specification) and the discipline of writing the rules before the graphics. Everything else is on the other side of the port.
+Two things we keep exactly as they are: the rules (the README _is_ the port's specification) and the discipline of writing the rules before the graphics. Everything else is on the other side of the port.
 
 ## Sources
 

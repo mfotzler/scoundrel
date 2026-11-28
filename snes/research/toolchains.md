@@ -16,7 +16,7 @@ The SNES is a 65816 target with no official-toolchain licence route for us, so t
 
 - `sneskit` ("SNES Development Kit, Jan 2025 edition", MIT): templates, linker regions and cartridge header tooling around the cc65 toolchain (`ca65` assembler), plus `pmage` (image to tile converter), `snesmod`/`smconv` (tracker music), `snesbrr` (BRR sound), `sneschk` (ROM header), with `bin2ca` for binary data. Explicitly "low-level": its own README points people who want C at PVSnesLib. Requires python3, make, go. Repo: https://github.com/mukunda-/sneskit
 - `libSFX` (https://github.com/Optiroc/libSFX): a ca65-based SNES framework, the other mature assembly route, with `SuperFamiconv` (command line tile converter) alongside it.
-- `cc65` (https://cc65.github.io/): excellent 65816 *assembler*, and its C compiler targets the 6502 — relevant for NES, not for us. Easy trap for anyone assuming "cc65 = C for SNES".
+- `cc65` (https://cc65.github.io/): excellent 65816 _assembler_, and its C compiler targets the 6502 — relevant for NES, not for us. Easy trap for anyone assuming "cc65 = C for SNES".
 - Assemblers on the SNESdev tool list: `ca65`, `64tass`, `asar`, `bass`, `wla-dx`, `xkas-plus`, plus the historical "Free SNES Assembler". Pick by taste; ca65 has the best debugger integration (Mesen).
 
 ## C compilers that are not free-of-licence

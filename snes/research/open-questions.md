@@ -21,7 +21,7 @@ Settling these is the difference between a plan and a build. Nothing here is a b
 - Palette and VRAM layout for a game with a handful of tile families and one font: the SnesVRAMPlanner tool on the SNESdev tool list exists precisely for this question.
 - Whether we want the SPC700 at all: a silent ROM is a smaller project, and the SPC700 build is a second toolchain (SPC700 assembly) even when the main CPU is C.
 - Flash cart or FPGA for real-hardware testing (SD2SNES/FXPAK Pro firmware, EverDrive-SNES, Analogue Super NT), and which of them we actually own.
-- Whether the C port is licensed cleanly: PVSnesLib is MIT and its examples are usable, but any *art* we take from elsewhere needs its own licence review, especially if we ever sell the cartridge.
+- Whether the C port is licensed cleanly: PVSnesLib is MIT and its examples are usable, but any _art_ we take from elsewhere needs its own licence review, especially if we ever sell the cartridge.
 
 ## The one question worth answering before code
 
