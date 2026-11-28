@@ -25,11 +25,12 @@ commands above. The `Makefile` takes any host compiler: `make -C snes test CC=cl
 
 Current results:
 
-| Gate                     | Result                                                           |
-| ------------------------ | ---------------------------------------------------------------- |
-| `make -C snes test`      | green, `-Wall -Wextra -Werror -pedantic -std=c17`, 152045 checks |
-| `make -C snes mutation`  | green, 86 of 86 mutants killed, source tree checksum unchanged   |
-| `make -C snes fmt-check` | not run yet: `clang-format` is not in the `gcc` image either     |
+| Gate                        | Result                                                               |
+| --------------------------- | -------------------------------------------------------------------- |
+| `make -C snes test`         | green, `-Wall -Wextra -Werror -pedantic -std=c17`, 152045 checks     |
+| `make -C snes fixture-test` | green, the 12 shared scenarios: 537 checks, and the fixture checksum |
+| `make -C snes mutation`     | green, 86 of 86 mutants killed, source tree checksum unchanged       |
+| `make -C snes fmt-check`    | not run yet: `clang-format` is not in the `gcc` image either         |
 
 ## Measurements behind the rules
 

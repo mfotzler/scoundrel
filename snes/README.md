@@ -73,8 +73,10 @@ why it was refused, and the pad drives it. Text is the user interface until the 
 (`research/port-plan.md` task 4). `make -C snes rom` builds `snes/build/rom/scoundrel.sfc`, and no
 emulator has run that ROM yet: `TOOLCHAIN.md` records the ROM checksum and says what is unverified.
 
-Shared scenarios: the fixture file, its C runner and the TypeScript test that reads it are all open
-work, which is why `make -C snes test` skips the scenario run until both sides of it exist.
+Shared scenarios: `fixtures/cases.txt` is written and both sides read it. `node snes/tools/gen_fixtures.mjs`
+replays its cases against the TypeScript rules and writes the state they end in, the C runner
+(`tests/fixture_runner.c`) and the TypeScript test (`tests/snes-fixtures.test.ts`) both prove they read
+the same bytes with the checksum at the end of the file, and both are green.
 
 Cartridge art: not started. The card tiles, the font and the screen flow (title and game over
 screens) are the long tasks: see tasks 4 to 6 in `research/port-plan.md` and the decisions in
