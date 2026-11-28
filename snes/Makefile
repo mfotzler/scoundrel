@@ -1,6 +1,6 @@
 # Scoundrel SNES port. Two builds, one rules module:
 #
-#   make            host build: logic unit tests, plus the shared scenarios when they are present
+#   make            host build: logic unit tests, plus the shared scenarios in fixtures/cases.txt
 #   make test       same as the default
 #   make mutation   prove the tests fail when a rule is wrong (tools/mutants.tsv)
 #   make rom        the cartridge ROM, needs PVSNESLIB_HOME
