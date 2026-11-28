@@ -57,3 +57,27 @@ no weapon is a weapon of rank one	s/#define NO_CARD_RANK 0/#define NO_CARD_RANK 
 the equipped weapon is a weapon	s/{ return weapon.card.rank != NO_CARD_RANK; }/{ return weapon.card.rank == NO_CARD_RANK; }/	src/player.c
 a weapon can fight the monster it just fought	s/if (monster.rank >= weapon.attached\[index\].rank) {/if (monster.rank > weapon.attached[index].rank) {/	src/player.c
 a player at 0 hit points is alive	s/{ return player.health == 0; }/{ return player.health != 0; }/	src/player.c
+the game is lost when it is not	s/  if (is_dead(game.player)) {/  if (!is_dead(game.player)) {/	src/game.c
+winning is what losing looks like	s/    return STATUS_LOST;/    return STATUS_WON;/	src/game.c
+a room engaged twice wins the game	s/game.dungeon.engaged_length == ENGAGEMENTS_PER_ROOM &&/game.dungeon.engaged_length != ENGAGEMENTS_PER_ROOM &&/	src/game.c
+a deck that can still deal is won	s/      !deck_can_draw(game.dungeon.deck, CARDS_DEALT_PER_ROOM)) {/      deck_can_draw(game.dungeon.deck, CARDS_DEALT_PER_ROOM)) {/	src/game.c
+the deck must deal a whole room	s/!deck_can_draw(game.dungeon.deck, CARDS_DEALT_PER_ROOM)/!deck_can_draw(game.dungeon.deck, ROOM_SIZE)/	src/game.c
+a dead player can still avoid	s/  return game_status(game) == STATUS_PLAYING && can_avoid_room(game.dungeon);/  return game_status(game) == STATUS_PLAYING || can_avoid_room(game.dungeon);/	src/game.c
+the dungeon rule for avoiding is ignored	s/  return game_status(game) == STATUS_PLAYING && can_avoid_room(game.dungeon);/  return game_status(game) == STATUS_PLAYING;/	src/game.c
+the reasons for avoiding are swapped	s/REASON_GAME_IS_OVER : REASON_ROOM_ALREADY_AVOIDED;/REASON_ROOM_ALREADY_AVOIDED : REASON_GAME_IS_OVER;/	src/game.c
+avoiding leaves the potion drunk	s/  avoided.potion_drunk = false;/  avoided.potion_drunk = true;/	src/game.c
+a dead player is asked to engage a card	s/    return REASON_GAME_IS_OVER;/    return REASON_OK;/	src/game.c
+every card of the room can be engaged	s/  if (!can_engage_card(game.dungeon, card)) {/  if (can_engage_card(game.dungeon, card)) {/	src/game.c
+a finished game is not over	s/    return REASON_GAME_IS_OVER;/    return REASON_CANNOT_ENGAGE_CARD;/	src/game.c
+the first potion of a room does not heal	s/      if (!game.potion_drunk) {/      if (game.potion_drunk) {/	src/game.c
+the room forgets it drank a potion	s/      engaged.potion_drunk = true;/      engaged.potion_drunk = false;/	src/game.c
+the weapon is never equipped	s/      engaged.player = equip_weapon(game.player, card);/      engaged.player = game.player;/	src/game.c
+the weapon is never asked for	s/      fight_monster(game.player, card, use_weapon, &engaged.player);/      fight_monster(game.player, card, false, &engaged.player);/	src/game.c
+the reasons for completing are swapped	s/REASON_GAME_IS_OVER : REASON_CANNOT_COMPLETE_ROOM;/REASON_CANNOT_COMPLETE_ROOM : REASON_GAME_IS_OVER;/	src/game.c
+a completed room keeps the potion drunk	s/  completed.potion_drunk = false;/  completed.potion_drunk = true;/	src/game.c
+the score counts the monsters that are gone	s/    if (card_kind(card) == KIND_MONSTER) {/    if (card_kind(card) != KIND_MONSTER) {/	src/game.c
+the score subtracts what it counted	s/      monsters += (int) card_value(card);/      monsters -= (int) card_value(card);/	src/game.c
+the prize is paid for playing	s/  int prize = game_status(game) == STATUS_WON ? (int) game.player.health : 0;/  int prize = game_status(game) == STATUS_PLAYING ? (int) game.player.health : 0;/	src/game.c
+the score is the monsters less the prize	s/  return prize - monsters;/  return monsters - prize;/	src/game.c
+the game starts with nothing to deal	s/  game.dungeon = create_dungeon(shuffled_deck);/  game.dungeon = create_dungeon(deck_of(shuffled_deck.cards, 0));/	src/game.c
+the game starts with the potion drunk	s/  game.potion_drunk = false;/  game.potion_drunk = true;/	src/game.c

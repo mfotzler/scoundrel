@@ -7,6 +7,7 @@
 #include "../src/cards.h"
 #include "../src/deck.h"
 #include "../src/dungeon.h"
+#include "../src/game.h"
 #include "../src/player.h"
 #include "test.h"
 
@@ -713,6 +714,218 @@ static void test_zero_hit_points_end_the_game(void) {
   CHECK(!is_dead(create_player()));
 }
 
+/** A game out of a dungeon, a player and whether this room's potion is drunk. */
+static Game scenario(Dungeon dungeon, Player player, bool potion_drunk) {
+  Game game;
+  game.dungeon = dungeon;
+  game.player = player;
+  game.potion_drunk = potion_drunk;
+  return game;
+}
+
+/** The default scenario: 10 spades left to be dealt, a room of 2 of hearts, 4 of clubs, 5 of
+ * diamonds and 9 of spades, and a healthy player with nothing drunk. */
+static Dungeon default_dungeon(void) {
+  Card deck_cards[10];
+  spades_run(deck_cards, 10);
+  Card room[ROOM_SIZE] = {CARD16(22), CARD16(04), CARD16(15), CARD16(39)};
+  Card none[1];
+  return fixture(deck_of(deck_cards, 10), room, ROOM_SIZE, none, 0, false);
+}
+
+static Game scenario_with_player(Player player) { return scenario(default_dungeon(), player, false); }
+static Game scenario_with_dungeon(Dungeon dungeon) { return scenario(dungeon, create_player(), false); }
+static Game scenario_with_potion_drunk(bool potion_drunk) {
+  return scenario(default_dungeon(), create_player(), potion_drunk);
+}
+
+static void test_create_game_deals_the_first_room(void) {
+  Card cards[SCOUNDREL_DECK_SIZE];
+  size_t length = build_scoundrel_deck(cards);
+  Game game = create_game(deck_of(cards, length));
+
+  CHECK_EQ(game.dungeon.room_length, ROOM_SIZE);
+  for (size_t index = 0; index < ROOM_SIZE; index++) {
+    CHECK_CARD(game.dungeon.room[index], cards[index]);
+  }
+  CHECK_EQ(game.player.health, MAX_HEALTH);
+  CHECK(!weapon_is_equipped(game.player.weapon));
+  CHECK(!game.potion_drunk);
+  CHECK_EQ(game_status(game), STATUS_PLAYING);
+}
+
+static void test_engaging_a_card_applies_its_effect(void) {
+  Card none[1];
+  Player hurt = player_at(15, NO_WEAPON, none, 0);
+  Game next;
+
+  /* The first potion of a room heals. */
+  CHECK_EQ(game_engage_card(scenario_with_player(hurt), CARD16(22), false, &next), REASON_OK);
+  CHECK_EQ(next.player.health, 17u);
+  CHECK(next.potion_drunk);
+  CHECK_CARD(next.dungeon.engaged[0], CARD16(22));
+
+  /* A second potion in the same room is engaged and discarded. */
+  Game drunk = scenario(default_dungeon(), hurt, true);
+  CHECK_EQ(game_engage_card(drunk, CARD16(22), false, &next), REASON_OK);
+  CHECK_EQ(next.player.health, 15u);
+  CHECK_EQ(next.dungeon.engaged_length, 1u);
+
+  /* A weapon is equipped, and the one it replaces goes with the monsters attached to it. */
+  Card attached[1] = {CARD16(06)};
+  Player wearing = player_at(MAX_HEALTH, CARD16(14), attached, 1);
+  CHECK_EQ(game_engage_card(scenario_with_player(wearing), CARD16(15), false, &next), REASON_OK);
+  CHECK_CARD(next.player.weapon.card, CARD16(15));
+  CHECK_EQ(next.player.weapon.attached_length, 0u);
+
+  /* A monster deals its rank, less the rank of a weapon that can be used against it. */
+  CHECK_EQ(game_engage_card(scenario_with_player(hurt), CARD16(04), false, &next), REASON_OK);
+  CHECK_EQ(next.player.health, 11u);
+
+  Player with_two = player_at(MAX_HEALTH, CARD16(12), none, 0);
+  CHECK_EQ(game_engage_card(scenario_with_player(with_two), CARD16(04), true, &next), REASON_OK);
+  CHECK_EQ(next.player.health, 18u);
+  CHECK_CARD(next.player.weapon.card, CARD16(12));
+  CHECK_CARD(next.player.weapon.attached[0], CARD16(04));
+
+  /* Only the cards of the room can be engaged, and each of them once. */
+  Game game = scenario_with_player(hurt);
+  CHECK(!game_can_engage_card(game, CARD16(27)));
+  CHECK_EQ(game_engage_card(game, CARD16(27), false, &next), REASON_CANNOT_ENGAGE_CARD);
+  CHECK_EQ(game_engage_card(game, CARD16(22), false, &next), REASON_OK);
+  CHECK(!game_can_engage_card(next, CARD16(22)));
+  CHECK_EQ(game_engage_card(next, CARD16(22), false, &next), REASON_CANNOT_ENGAGE_CARD);
+}
+
+static void test_the_game_is_lost_at_zero_hit_points(void) {
+  Card none[1];
+  Game dead = scenario_with_player(player_at(0, NO_WEAPON, none, 0));
+  CHECK_EQ(game_status(dead), STATUS_LOST);
+
+  /* A dead player has no moves, however ready the room in front of them is. */
+  Card deck_cards[10];
+  spades_run(deck_cards, 10);
+  Card room[1] = {CARD16(39)};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(04), CARD16(15)};
+  Game ready = scenario_with_dungeon(
+      fixture(deck_of(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false));
+  ready.player = player_at(0, NO_WEAPON, none, 0);
+  CHECK_EQ(game_status(ready), STATUS_LOST);
+  CHECK(!game_can_engage_card(ready, CARD16(39)));
+  CHECK(!game_can_avoid_room(ready));
+  CHECK(!game_can_complete_room(ready));
+
+  Game next;
+  CHECK_EQ(game_engage_card(ready, CARD16(39), false, &next), REASON_GAME_IS_OVER);
+  CHECK_EQ(game_avoid_room(ready, &next), REASON_GAME_IS_OVER);
+  CHECK_EQ(game_complete_room(ready, &next), REASON_GAME_IS_OVER);
+}
+
+static void test_the_game_is_won_when_the_deck_cannot_deal(void) {
+  Card short_deck[2];
+  spades_run(short_deck, 2);
+  Card deck_cards[3];
+  spades_run(deck_cards, 3);
+  Card room[1];
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(04), CARD16(15)};
+
+  CHECK_EQ(game_status(scenario_with_dungeon(
+               fixture(deck_of(short_deck, 2), room, 0, engaged, ENGAGEMENTS_PER_ROOM, false))),
+           STATUS_WON);
+  CHECK_EQ(game_status(scenario_with_dungeon(
+               fixture(deck_of(deck_cards, 3), room, 0, engaged, ENGAGEMENTS_PER_ROOM, false))),
+           STATUS_PLAYING);
+
+  /* Engaging the third card of a room that leaves nothing to deal wins the game, and a room that
+   * cannot be dealt cannot be completed either. */
+  Card one[1] = {CARD16(15)};
+  Card two_engaged[2] = {CARD16(22), CARD16(04)};
+  Game almost = scenario_with_dungeon(
+      fixture(deck_of(short_deck, 2), one, 1, two_engaged, 2, false));
+  Game next;
+  CHECK_EQ(game_engage_card(almost, CARD16(15), false, &next), REASON_OK);
+  CHECK_EQ(game_status(next), STATUS_WON);
+  CHECK_EQ(game_complete_room(next, &next), REASON_GAME_IS_OVER);
+}
+
+static void test_avoiding_the_room_in_the_game(void) {
+  Game game = scenario_with_dungeon(default_dungeon());
+  Card room[ROOM_SIZE];
+  for (size_t index = 0; index < ROOM_SIZE; index++) {
+    room[index] = game.dungeon.room[index];
+  }
+
+  Game avoided;
+  CHECK_EQ(game_avoid_room(game, &avoided), REASON_OK);
+  for (size_t index = 0; index < ROOM_SIZE; index++) {
+    CHECK_CARD(avoided.dungeon.deck.cards[avoided.dungeon.deck.length - ROOM_SIZE + index],
+               room[index]);
+    CHECK_CARD(avoided.dungeon.room[index], game.dungeon.deck.cards[index]);
+  }
+
+  /* Not twice in a row, and the game says so before the dungeon does. */
+  Game next;
+  CHECK(!game_can_avoid_room(avoided));
+  CHECK_EQ(game_avoid_room(avoided, &next), REASON_ROOM_ALREADY_AVOIDED);
+
+  /* And the next room starts with a free potion. */
+  Game drunk = scenario_with_potion_drunk(true);
+  CHECK_EQ(game_avoid_room(drunk, &next), REASON_OK);
+  CHECK(!next.potion_drunk);
+}
+
+static void test_completing_the_room_in_the_game(void) {
+  Card deck_cards[10];
+  spades_run(deck_cards, 10);
+  Card room[1] = {CARD16(39)};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(04), CARD16(15)};
+  Game ready = scenario_with_dungeon(
+      fixture(deck_of(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, true));
+
+  Game next;
+  CHECK_EQ(game_complete_room(ready, &next), REASON_OK);
+  for (size_t index = 0; index < CARDS_DEALT_PER_ROOM; index++) {
+    CHECK_CARD(next.dungeon.room[index], deck_cards[index]);
+  }
+  CHECK_CARD(next.dungeon.room[CARDS_DEALT_PER_ROOM], room[0]);
+  CHECK(!next.dungeon.last_room_avoided);
+  CHECK(!next.potion_drunk);
+
+  /* Without 3 cards engaged, there is no room to complete. */
+  Game two = scenario_with_dungeon(
+      fixture(deck_of(deck_cards, 10), room, 1, engaged, 2, false));
+  CHECK(!game_can_complete_room(two));
+  CHECK_EQ(game_complete_room(two, &next), REASON_CANNOT_COMPLETE_ROOM);
+}
+
+static void test_the_score_counts_the_monsters_left_behind(void) {
+  Card monsters[4] = {CARD16(32), CARD16(03), CARD16(15), CARD16(24)};
+  Card keep[1] = {CARD16(39)};
+  Card none[1];
+  Game in_play = scenario_with_dungeon(
+      fixture(deck_of(monsters, 4), keep, 1, none, 0, false));
+  CHECK_EQ(score(in_play), -5);
+
+  Card mixed[3] = {CARD16(19), CARD16(2A), CARD16(32)};
+  Game potions = scenario_with_dungeon(fixture(deck_of(mixed, 3), keep, 1, none, 0, false));
+  CHECK_EQ(score(potions), -2);
+
+  /* Winning rewards the player with the hit points they have left. */
+  Card two_monsters[2] = {CARD16(32), CARD16(03)};
+  Card empty[1];
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(04), CARD16(15)};
+  Game won = scenario(fixture(deck_of(two_monsters, 2), empty, 0, engaged, ENGAGEMENTS_PER_ROOM, false),
+                      player_at(8, NO_WEAPON, none, 0), false);
+  CHECK_EQ(game_status(won), STATUS_WON);
+  CHECK_EQ(score(won), 3);
+
+  /* A lost game gets no prize for hit points it does not have. */
+  Game lost = scenario(
+      fixture(deck_of(two_monsters, 2), keep, 1, none, 0, false), player_at(0, NO_WEAPON, none, 0),
+      false);
+  CHECK_EQ(score(lost), -5);
+}
+
 int main(void) {
   test_deck_is_the_standard_deck();
   test_removed_cards_are_the_red_face_cards();
@@ -749,6 +962,14 @@ int main(void) {
   test_fighting_a_monster();
   test_a_potion_heals_up_to_the_cap();
   test_zero_hit_points_end_the_game();
+
+  test_create_game_deals_the_first_room();
+  test_engaging_a_card_applies_its_effect();
+  test_the_game_is_lost_at_zero_hit_points();
+  test_the_game_is_won_when_the_deck_cannot_deal();
+  test_avoiding_the_room_in_the_game();
+  test_completing_the_room_in_the_game();
+  test_the_score_counts_the_monsters_left_behind();
 
   return test_summary();
 }
