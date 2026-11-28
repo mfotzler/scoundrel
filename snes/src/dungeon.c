@@ -8,7 +8,8 @@ Dungeon create_dungeon(Deck deck) {
   dungeon.deck = remaining;
   /* A deck that cannot deal a full room deals the room it has, which is how the game ends. */
   size_t dealt = deck.length - remaining.length;
-  for (size_t index = 0; index < dealt; index++) {
+  size_t index;
+  for (index = 0; index < dealt; index++) {
     dungeon.room[index] = room[index];
   }
   dungeon.room_length = dealt;
@@ -33,7 +34,8 @@ Reason dungeon_avoid(Dungeon dungeon, Dungeon *next) {
   Dungeon avoided;
   avoided.deck = remaining;
   size_t dealt = refilled.length - remaining.length;
-  for (size_t index = 0; index < dealt; index++) {
+  size_t index;
+  for (index = 0; index < dealt; index++) {
     avoided.room[index] = room[index];
   }
   avoided.room_length = dealt;
@@ -48,7 +50,8 @@ bool can_engage_card(Dungeon dungeon, Card card) {
   if (dungeon.engaged_length >= ENGAGEMENTS_PER_ROOM) {
     return false;
   }
-  for (size_t index = 0; index < dungeon.room_length; index++) {
+  size_t index;
+  for (index = 0; index < dungeon.room_length; index++) {
     if (is_same_card(dungeon.room[index], card)) {
       return true;
     }
@@ -68,7 +71,8 @@ Reason dungeon_engage(Dungeon dungeon, Card card, Dungeon *next) {
   /* The room keeps its order, and the cards after the engaged one shift down: the user interface
    * labels the room by position, so the labels move with them. */
   size_t kept = 0;
-  for (size_t index = 0; index < dungeon.room_length; index++) {
+  size_t index;
+  for (index = 0; index < dungeon.room_length; index++) {
     if (!is_same_card(dungeon.room[index], card)) {
       engaged.room[kept++] = dungeon.room[index];
     }
@@ -99,7 +103,8 @@ Reason dungeon_complete(Dungeon dungeon, Dungeon *next) {
   Dungeon completed;
   completed.deck = remaining;
   size_t dealt = dungeon.deck.length - remaining.length;
-  for (size_t index = 0; index < dealt; index++) {
+  size_t index;
+  for (index = 0; index < dealt; index++) {
     completed.room[index] = dealt_cards[index];
   }
   completed.room[dealt] = kept_card;

@@ -25,7 +25,7 @@ the rejection redraws one value too many	s/} while (raw >= limit);/} while (raw 
 the rejection limit is over the raw range	s/(unsigned)bound <= 255u/(unsigned)bound <= 300u/	src/deck.c
 the index is reduced only once	s/while (raw >= bound) {/if (raw >= bound) {/	src/deck.c
 the swap can never pick itself	s/(uint8_t)(index + 1))/(uint8_t)(index)/	src/deck.c
-the shuffle never swaps the top card	s/for (size_t index = length - 1; index > 0; index--) {/for (size_t index = length - 1; index > 1; index--) {/	src/deck.c
+the shuffle never swaps the top card	s/for (index = length - 1; index > 0; index--) {/for (index = length - 1; index > 1; index--) {/	src/deck.c
 the shuffle drops the card it lifted	s/cards\[index\] = cards\[swap_with\];/cards[index] = cards[index];/	src/deck.c
 the deck can draw one too many	s/return deck.length >= count;/return deck.length > count;/	src/deck.c
 the deck draws too many cards	s/size_t drawn = count < deck.length ? count : deck.length;/size_t drawn = count < deck.length ? deck.length : count;/	src/deck.c

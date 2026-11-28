@@ -111,7 +111,8 @@ Reason game_complete_room(Game game, Game *next) {
 
 int score(Game game) {
   int monsters = 0;
-  for (size_t index = 0; index < game.dungeon.deck.length; index++) {
+  size_t index;
+  for (index = 0; index < game.dungeon.deck.length; index++) {
     Card card = game.dungeon.deck.cards[index];
     if (card_kind(card) == KIND_MONSTER) {
       monsters += (int) card_value(card);

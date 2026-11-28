@@ -37,8 +37,10 @@ bool is_removed(Card card) {
 
 size_t build_deck(Card out[FULL_DECK_SIZE]) {
   size_t index = 0;
-  for (int suit = SUIT_CLUBS; suit <= SUIT_SPADES; suit++) {
-    for (int rank = MIN_RANK; rank <= MAX_RANK; rank++) {
+  int suit;
+  int rank;
+  for (suit = SUIT_CLUBS; suit <= SUIT_SPADES; suit++) {
+    for (rank = MIN_RANK; rank <= MAX_RANK; rank++) {
       out[index++] = card_of((Suit)suit, (uint8_t)rank);
     }
   }
@@ -49,7 +51,8 @@ size_t build_scoundrel_deck(Card out[SCOUNDREL_DECK_SIZE]) {
   Card full[FULL_DECK_SIZE];
   build_deck(full);
   size_t index = 0;
-  for (size_t i = 0; i < FULL_DECK_SIZE; i++) {
+  size_t i;
+  for (i = 0; i < FULL_DECK_SIZE; i++) {
     if (!is_removed(full[i])) {
       out[index++] = full[i];
     }

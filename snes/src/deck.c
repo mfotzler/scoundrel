@@ -1,12 +1,14 @@
 #include "deck.h"
 
+#include "rules.h"
+
 /* The taps of the shift register: 16, 14, 13 and 11. A maximal length register, so its state
  * cycles through every one of the 65535 non zero values before it repeats. */
 #define LFSR_TAPS 0xB400u
 /** Zero has no way out of the register, so a zero seed stands in for one of its own states. */
 #define LFSR_SEED_ZERO 0x008Du
 
-_Static_assert(SCOUNDREL_DECK_SIZE < 256, "the shuffle bounds must fit in a byte");
+SCOUNDREL_STATIC_ASSERT(deck_size_fits_in_a_byte, SCOUNDREL_DECK_SIZE < 256);
 
 Rng rng_of(uint16_t seed) {
   Rng rng;
@@ -46,8 +48,9 @@ uint8_t rng_below(Rng *rng, uint8_t bound) {
   }
 
   uint8_t raw = 0;
+  unsigned spent;
   do {
-    for (unsigned spent = 1u; spent < RNG_STEPS_PER_DRAW; spent++) {
+    for (spent = 1u; spent < RNG_STEPS_PER_DRAW; spent++) {
       (void) rng_next(rng);
     }
     raw = (uint8_t) rng_next(rng);
@@ -62,7 +65,8 @@ uint8_t rng_below(Rng *rng, uint8_t bound) {
 void deck_shuffle(Card cards[], size_t length, Rng *rng) {
   /* In place Fisher-Yates from the bottom card down: one step of the register per card, and the
    * card at the top can only be swapped with itself once the index reaches zero. */
-  for (size_t index = length - 1; index > 0; index--) {
+  size_t index;
+  for (index = length - 1; index > 0; index--) {
     uint8_t swap_with = rng_below(rng, (uint8_t)(index + 1));
     Card card = cards[index];
     cards[index] = cards[swap_with];
@@ -79,7 +83,8 @@ Deck build_shuffled_deck(Rng *rng) {
 
 Deck deck_of(const Card cards[], size_t length) {
   Deck deck;
-  for (size_t index = 0; index < length; index++) {
+  size_t index;
+  for (index = 0; index < length; index++) {
     deck.cards[index] = cards[index];
   }
   deck.length = length;
@@ -92,13 +97,14 @@ Deck deck_draw(Deck deck, size_t count, Card out[]) {
   /* A count over the cards that are left draws what there is, which is what the rules ask for when
    * the deck cannot deal another room. */
   size_t drawn = count < deck.length ? count : deck.length;
-  for (size_t index = 0; index < drawn; index++) {
+  size_t index;
+  for (index = 0; index < drawn; index++) {
     out[index] = deck.cards[index];
   }
 
   Deck remaining;
   remaining.length = deck.length - drawn;
-  for (size_t index = 0; index < remaining.length; index++) {
+  for (index = 0; index < remaining.length; index++) {
     remaining.cards[index] = deck.cards[drawn + index];
   }
   return remaining;
@@ -106,7 +112,8 @@ Deck deck_draw(Deck deck, size_t count, Card out[]) {
 
 Deck deck_put_bottom(Deck deck, const Card cards[], size_t count) {
   Deck bottom = deck;
-  for (size_t index = 0; index < count; index++) {
+  size_t index;
+  for (index = 0; index < count; index++) {
     bottom.cards[deck.length + index] = cards[index];
   }
   bottom.length = deck.length + count;

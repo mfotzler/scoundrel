@@ -36,7 +36,8 @@ Player equip_weapon(Player player, Card card) {
 }
 
 bool can_fight_with_weapon(Weapon weapon, Card monster) {
-  for (size_t index = 0; index < weapon.attached_length; index++) {
+  size_t index;
+  for (index = 0; index < weapon.attached_length; index++) {
     if (monster.rank >= weapon.attached[index].rank) {
       return false;
     }
