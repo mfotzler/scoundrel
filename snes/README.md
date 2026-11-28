@@ -7,14 +7,15 @@ shaped the way it is. Read `research/README.md` first.
 
 ## Layout
 
-| Path                 | What lives there                                                                                                                                                                                            |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/`               | Game logic in C. One module per rule, same names and meaning as `src/game`: `cards`, `deck`, `dungeon`, `player`, `game`. Pure logic only: no hardware, no drawing, no `pvsneslib.h`.                       |
-| `cart/`              | The cartridge shell: `main.c` today, and the rendering that comes with the card art. The only files that may include `pvsneslib.h`, and the only ones the ROM build stages into `src/cart` (see `snes.mk`). |
-| `tests/`             | Host-side unit tests for the logic plus the scenario runner. These build with the host compiler, not the 65816 toolchain.                                                                                   |
-| `fixtures/cases.txt` | Shared test scenarios. The same file drives the TypeScript tests (`tests/snes-fixtures.test.ts`) and the C tests (`make -C snes test`). This is the test oracle that replaces mutation testing.             |
-| `tools/`             | Fixture tooling: regenerating the fixture checksum so both sides can prove they agree.                                                                                                                      |
-| `research/`          | The port research, findings and open questions.                                                                                                                                                             |
+| Path                 | What lives there                                                                                                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/`               | Game logic in C. One module per rule, same names and meaning as `src/game`: `cards`, `deck`, `dungeon`, `player`, `game`. Pure logic only: no hardware, no drawing, no `pvsneslib.h`.                                                |
+| `cart/`              | The cartridge shell: `main.c` lays out the screen and the pad, and `tiles.h` is the generated tiles it draws. The only files that may include `pvsneslib.h`, and the only ones the ROM build stages into `src/cart` (see `snes.mk`). |
+| `art/`               | `tiles.txt`: every tile and every color of the cartridge, as ASCII art. `cart/tiles.h` is generated from it by `node snes/tools/tiles.mjs`.                                                                                          |
+| `tests/`             | Host-side unit tests for the logic plus the scenario runner. These build with the host compiler, not the 65816 toolchain.                                                                                                            |
+| `fixtures/cases.txt` | Shared test scenarios. The same file drives the TypeScript tests (`tests/snes-fixtures.test.ts`) and the C tests (`make -C snes test`). This is the test oracle that replaces mutation testing.                                      |
+| `tools/`             | Fixture and art tooling: regenerating the fixture checksum, and compiling `art/tiles.txt` into `cart/tiles.h`.                                                                                                                       |
+| `research/`          | The port research, findings and open questions.                                                                                                                                                                                      |
 
 ## Rules of engagement
 
@@ -43,6 +44,7 @@ These are not style preferences, they are what keeps a 65816 port testable:
 ```sh
 make -C snes test      # host compiler (any of cc, gcc, clang): logic unit tests, plus scenarios
 make -C snes mutation  # prove those tests fail when a rule is wrong
+node snes/tools/tiles.mjs  # regenerate cart/tiles.h after editing art/tiles.txt (host-side node)
 make -C snes rom       # the ROM, needs PVSNESLIB_HOME pointing at a PVSnesLib release
 ```
 
@@ -67,17 +69,22 @@ Rules module: `cards`, `deck`, `dungeon`, `player` and `game` are ported and cov
 checked-in mutants are killed, and they compile and assemble for the 65816. This is the whole rules
 module: the cartridge shell is what is left.
 
-Cartridge shell: started, and it plays. `cart/main.c` draws the room, what was engaged, hit points,
-the weapon and what is attached to it, the cards left in the deck, and what the last action did or
-why it was refused, and the pad drives it. Text is the user interface until the card tiles exist
-(`research/port-plan.md` task 4). `make -C snes rom` builds `snes/build/rom/scoundrel.sfc`, and no
-emulator has run that ROM yet: `TOOLCHAIN.md` records the ROM checksum and says what is unverified.
+Cartridge shell: started, and it plays with graphics. `cart/main.c` lays the screen out in tiles —
+the room's cards as framed art with their rank and suit, what was engaged from them, the cursor, hit
+points as hearts, the weapon and what is attached to it, the cards left in the deck, and two lines
+for what the last action did or why it was refused — and the pad drives it. `art/tiles.txt` is that
+art as ASCII drawings and `node snes/tools/tiles.mjs` turns it into `cart/tiles.h`. `make -C snes rom`
+builds `snes/build/rom/scoundrel.sfc`, and the ROM that plays now is the tile one: `TOOLCHAIN.md`
+records its checksum, the VRAM it asks for, and that the last emulator run we have is the text mode
+ROM before it.
 
 Shared scenarios: `fixtures/cases.txt` is written and both sides read it. `node snes/tools/gen_fixtures.mjs`
 replays its cases against the TypeScript rules and writes the state they end in, the C runner
 (`tests/fixture_runner.c`) and the TypeScript test (`tests/snes-fixtures.test.ts`) both prove they read
 the same bytes with the checksum at the end of the file, and both are green.
 
-Cartridge art: not started. The card tiles, the font and the screen flow (title and game over
-screens) are the long tasks: see tasks 4 to 6 in `research/port-plan.md` and the decisions in
-`research/open-questions.md`.
+Cartridge art: the tiles are drawn, and they are the whole user interface now. The card frame, the
+four suits as 16x16 icons, the font (the rank labels the rules spell, and the text the shell prints),
+the cursor, the health pips and the palette are all in `art/tiles.txt`. What is left of the screen
+flow is `research/port-plan.md` task 6: a title screen, an avoid confirmation, and a game over screen
+that is more than the two message lines the renderer writes today.

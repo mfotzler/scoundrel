@@ -74,10 +74,11 @@ stages the cartridge into `build/rom` as `Makefile`, `src` and `src/cart` and th
 `snes.mk` is what is staged as that `Makefile`, and `devkitsnes/snes_rules` owns everything after
 that: the compiler, `816-opt`, `constify`, the assembler, the auto generated `hdr.asm` and the link.
 
-| ROM                            | Result                                                             |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `snes/build/rom/scoundrel.sfc` | 524288 bytes, HiROM (8 banks of 64 KB), title `SCOUNDREL`          |
-| sha256                         | `643860052213f6d1580e0b765d4e8cb3aa14ad28743945479b1ebf29df87b4e1` |
+| ROM                            | Result                                                                                                      |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `snes/build/rom/scoundrel.sfc` | 524288 bytes, HiROM (8 banks of 64 KB), title `SCOUNDREL`                                                   |
+| sha256                         | `cdb9d7dfefce8d98d07933da64b882f76e4cc013f2599c1abe4f78e238901316`                                          |
+| VRAM it asks for               | 8192 bytes of tiles at words `0x1000` and `0x1800`, one 32x32 map of 2048 bytes at word `0x0000`, 16 colors |
 
 ## What 816-tcc and its assembler accept
 
@@ -91,15 +92,53 @@ compiling the rules modules with `816-tcc -H -F` and assembling the result with 
 | declarations after a statement in a block, compound literals, struct copies, `long long`, `switch`, `//` comments, `snprintf`, `sprintf`, `sscanf` | accepted, and the toolchain's own `stdbool`, `stddef`, `stdint` and `stdio` headers are used                                                                                                                                                                                                           |
 | a struct returned by value                                                                                                                         | a copy of it lands in the caller's frame, so an aggregate never is one: every deck, dungeon, player and game comes out through an out parameter                                                                                                                                                        |
 | an aggregate local in a function that also takes an aggregate by value                                                                             | the frame grows past what the assembler can address: `INPUT_NUMBER: Out of 8-bit range.` then `ERROR: Couldn't parse "lda".`, which is what `wla-65816` says about `lda 141 + __game_engage_card_locals + 1,s`                                                                                         |
+| an aggregate local in a function that takes no aggregate by value                                                                                  | accepted: `cart/main.c` copies `game.player.weapon` into a local inside its frame and assembles, so the rule above is about the frame the assembler has to address, not about copies                                                                                                                   |
 | a function the compiler gives no frame at all, reading a parameter or handing one on                                                               | `PARSE_STACK: Unresolved reference to "__can_avoid_room_locals".` at link time: the assembler addresses a parameter through the frame label, and the compiler only emits that label for a function with a frame, so the field is named in a `volatile` local and an aggregate handed on in a plain one |
 
 The two errors above are what the shape rules in `src/rules.h` were written against. Both are
 cartridge facts, not preferences: 816-tcc is `tcc 0.9.25` with a WDC 65816 code generator
 (`PVSneslib` fork), and `816-opt` has no option to switch its folding off.
 
-## Emulation: not verified
+`cart/main.c` met them a third time when it was written: the renderer that takes the whole game as
+a parameter (`static void draw(Game game)`, reading it in a local) fails at `main.obj` with
+`PARSE_STACK: Unresolved reference to "__draw_locals".`, and once that game became a plain local the
+same build failed a second time with `HALT: .FAIL found.` from `wla-65816` — its own `HALT:` label on
+a `.FAIL` directive, meaning the assembler met something it cannot encode. Both went away by the rule
+the rules module already follows: the game, the deck-sized aggregate, lives in a file scope static
+that `draw` reads, and nothing in the renderer takes one by value. Which emitted that `.FAIL` is not
+isolated yet, and the cart build is the only thing that has ever shown it.
 
-No emulator has run a Scoundrel ROM yet. Loading `snes/build/rom/scoundrel.sfc` is the next step: the
-screen it draws is the room, the pad drives it (left and right pick a card, `A` engages, `B` avoids,
-`X` takes the next room, `Y` or `START` shuffles a new game). Mesen is the recommended debugger for
-stepping the rules through the real CPU; bsnes and Snes9x are the fallbacks for play testing.
+## Tile mode graphics: assembled, not run
+
+The screen is BG1 in mode 1 (`setMode(BG_MODE1, 0)` with `bgSetDisable(1)` and `bgSetDisable(2)`):
+8x8 tiles, 16 colors, no sprites. `cart/main.c` is what assembles it, and the tile bytes come from
+`art/tiles.txt` through `node snes/tools/tiles.mjs` into `cart/tiles.h`. Measured against the
+toolchain's own examples (`snes-examples/systems/games/breakout`, `systems/games/typeconsole`,
+`graphics/Backgrounds/Mode1`) and its headers, and against the ROM build:
+
+| Fact                                          | What it is, and where it was measured                                                                                                                                                                                                          |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VRAM addresses are words, DMA sizes are bytes | the breakout demo DMAs its map as `dmaCopyVram(map, 0x0000, 0x800)`: 2048 bytes, which is a 32x32 map of 1024 words, and it loads tiles at word `0x1000` and `0x2000` (`dmaCopyVram(&tiles1, 0x1000, 0xF00)`, then `bgSetGfxPtr(0, 0x1000)`)   |
+| a map word                                    | `tile \| palette << 10`: bits 0-9 the tile number, 10-11 the palette group, 12-13 the flips — which is why one tile can be drawn in four palettes and the font only has to be drawn once                                                       |
+| a 4bpp tile                                   | 32 bytes: four bitplanes of eight rows, the LSB plane first, the leftmost pixel of a row its high bit; VRAM holds tile `n` at `gfx base + n * 8` words — the layout `snes/tools/tiles.mjs` emits and the layout the breakout tiles are         |
+| a color                                       | sixteen 16 bit colors, loaded by `setPalette` (which is `dmaCopyCGram(bytes, entry, byte size)`), each `RGB5(r, g, b) = r \| g << 5 \| b << 10` — `video.h`'s own macro, and the byte order the breakout demo's `.dat` palettes are written in |
+| the tile and map budget                       | 256 tiles = 8192 bytes, and the map 1024 words = 2048 bytes: the whole screen of Scoundrel fits in them, and both are DMA'd — the tiles once at boot, the map every frame during vblank                                                        |
+
+Nothing above is a claim about what the screen shows: it is what the toolchain accepts and what the
+examples do. What the screen shows is the next section's business.
+
+## Emulation: one ROM run, and it is the text mode one
+
+2026-11-28: the ROM built before the tile renderer — sha256
+`643860052213f6d1580e0b765d4e8cb3aa14ad28743945479b1ebf29df87b4e1`, the one that draws with the
+console text layer — was loaded in an emulator by the project's user, and it runs and plays. What
+came back was "the rom does run but the text is pretty buggy": the console text layer is what was
+buggy, and that layer is what the tile renderer above replaces. Which emulator, and on what, was not
+recorded with the report.
+
+The graphics ROM in the table above has not been run yet. It draws no console text at all, so the
+report above is not a warning about it, and its first run is what proves the tiles, the palette and
+the two DMAs are what `TOOLCHAIN.md` read them to be. Mesen is the recommended debugger for stepping
+the rules through the real CPU; bsnes and Snes9x are the fallbacks for play testing. The pad is the
+same as it was: left and right move the cursor, `A` engages a card, `B` avoids the room, `X` takes
+the next room, and `Y` or `START` shuffles a new game.
