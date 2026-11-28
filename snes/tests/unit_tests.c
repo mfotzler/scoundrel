@@ -7,6 +7,7 @@
 #include "../src/cards.h"
 #include "../src/deck.h"
 #include "../src/dungeon.h"
+#include "../src/player.h"
 #include "test.h"
 
 /* Cards as the shared fixtures spell them: the suit in the high nibble, the rank in the low one. */
@@ -382,7 +383,6 @@ static void test_the_deck_refills_at_the_bottom(void) {
 
 /* The tests spell cards the way the fixtures do, and deal with the suit and rank inside them. */
 static const uint8_t FIXTURE_ROOM[ROOM_SIZE] = {0x22, 0x13, 0x04, 0x35};
-
 static void fixture_room(Card out[ROOM_SIZE]) {
   for (size_t index = 0; index < ROOM_SIZE; index++) {
     out[index] = card_from_byte(FIXTURE_ROOM[index]);
@@ -457,7 +457,7 @@ static void test_avoiding_a_room(void) {
 
   /* And the player may not avoid twice in a row. */
   CHECK(!can_avoid_room(next));
-  CHECK_EQ(dungeon_avoid(next, &next), REASON_AVOID_AFTER_AVOID);
+  CHECK_EQ(dungeon_avoid(next, &next), REASON_ROOM_ALREADY_AVOIDED);
 }
 
 static void test_engaging_a_room_card(void) {
@@ -565,6 +565,154 @@ static void test_completing_a_room_needs_the_deck_and_three_engagements(void) {
   CHECK_EQ(dungeon_complete(empty_deck, &next), REASON_CANNOT_COMPLETE_ROOM);
 }
 
+/* A player with hit points, a weapon card and whatever is attached to it. The rank 0 card is no
+ * weapon at all, which is what a struct that cannot be absent has to make do with. */
+#define NO_WEAPON CARD16(00)
+
+static Player player_at(uint8_t health, Card weapon_card, const Card attached[],
+                        size_t attached_length) {
+  Player player;
+  player.health = health;
+  player.weapon.card = weapon_card;
+  for (size_t index = 0; index < attached_length; index++) {
+    player.weapon.attached[index] = attached[index];
+  }
+  player.weapon.attached_length = attached_length;
+  return player;
+}
+
+static void test_a_player_starts_at_full_health(void) {
+  Player player = create_player();
+
+  CHECK_EQ(INITIAL_HEALTH, MAX_HEALTH);
+  CHECK_EQ(player.health, MAX_HEALTH);
+  CHECK(!weapon_is_equipped(player.weapon));
+  CHECK_EQ(player.weapon.attached_length, 0u);
+}
+
+static void test_hit_points_are_capped_and_floored(void) {
+  CHECK_EQ(cap_health(MAX_HEALTH + 1), MAX_HEALTH);
+  CHECK_EQ(cap_health(MAX_HEALTH), MAX_HEALTH);
+  CHECK_EQ(cap_health(15), 15u);
+  CHECK_EQ(cap_health(0), 0u);
+  CHECK_EQ(cap_health(-1), 0u);
+}
+
+static void test_equipping_a_weapon_discards_the_old_one(void) {
+  Card attached[1] = {CARD16(06)};
+  Player equipped = player_at(MAX_HEALTH, CARD16(14), attached, 1);
+
+  Player fresh = equip_weapon(create_player(), CARD16(17));
+  CHECK_EQ(fresh.health, MAX_HEALTH);
+  CHECK(weapon_is_equipped(fresh.weapon));
+  CHECK_CARD(fresh.weapon.card, CARD16(17));
+  CHECK_EQ(fresh.weapon.attached_length, 0u);
+
+  /* The weapon the card replaces goes, and the monsters attached to it go with it. */
+  Player replaced = equip_weapon(equipped, CARD16(19));
+  CHECK_CARD(replaced.weapon.card, CARD16(19));
+  CHECK_EQ(replaced.weapon.attached_length, 0u);
+}
+
+static void test_a_weapon_is_used_against_what_it_can_still_be_used_against(void) {
+  Card none[1];
+  Weapon fresh = player_at(MAX_HEALTH, CARD16(14), none, 0).weapon;
+  CHECK(can_fight_with_weapon(fresh, CARD16(3E)));
+
+  Card clubs_6[1] = {CARD16(06)};
+  Weapon used = player_at(MAX_HEALTH, CARD16(14), clubs_6, 1).weapon;
+  CHECK(can_fight_with_weapon(used, CARD16(35)));
+  CHECK(!can_fight_with_weapon(used, CARD16(36)));
+  CHECK(!can_fight_with_weapon(used, CARD16(37)));
+
+  /* Every monster attached to the weapon narrows it, not only the last one. */
+  Card attached[2] = {CARD16(06), CARD16(35)};
+  Weapon worn = player_at(MAX_HEALTH, CARD16(14), attached, 2).weapon;
+  CHECK(can_fight_with_weapon(worn, CARD16(04)));
+  CHECK(!can_fight_with_weapon(worn, CARD16(05)));
+}
+
+static void test_fighting_a_monster(void) {
+  Player player = create_player();
+  Card none[1];
+
+  Player fought;
+  fight_monster(player, CARD16(36), false, &fought);
+  CHECK_EQ(fought.health, 14u);
+
+  /* Being asked to use a weapon that is not equipped does not conjure one. */
+  fight_monster(player, CARD16(36), true, &fought);
+  CHECK_EQ(fought.health, 14u);
+  CHECK(!weapon_is_equipped(fought.weapon));
+
+  /* A weapon weaker than the monster is still a weapon: the damage cannot go below zero. */
+  Player with_ten = player_at(MAX_HEALTH, CARD16(1A), none, 0);
+  fight_monster(with_ten, CARD16(04), true, &fought);
+  CHECK_EQ(fought.health, MAX_HEALTH);
+
+  /* With the weapon the damage is the monster's rank less the weapon's, and the monster is
+   * attached to the weapon. */
+  Player with_two = player_at(MAX_HEALTH, CARD16(12), none, 0);
+  fight_monster(with_two, CARD16(04), true, &fought);
+  CHECK_EQ(fought.health, 18u);
+  CHECK_CARD(fought.weapon.card, CARD16(12));
+  CHECK_EQ(fought.weapon.attached_length, 1u);
+  CHECK_CARD(fought.weapon.attached[0], CARD16(04));
+
+  /* A weapon that cannot be used against this monster takes the full damage, and keeps whatever it
+   * already had attached. */
+  Card clubs_6[1] = {CARD16(06)};
+  Player worn = player_at(MAX_HEALTH, CARD16(14), clubs_6, 1);
+  fight_monster(worn, CARD16(37), true, &fought);
+  CHECK_EQ(fought.health, 13u);
+  CHECK_CARD(fought.weapon.card, CARD16(14));
+  CHECK_EQ(fought.weapon.attached_length, 1u);
+  CHECK_CARD(fought.weapon.attached[0], CARD16(06));
+
+  /* Fighting without the weapon leaves the weapon alone. */
+  Player with_four = player_at(MAX_HEALTH, CARD16(14), none, 0);
+  fight_monster(with_four, CARD16(36), false, &fought);
+  CHECK_EQ(fought.health, 14u);
+  CHECK_CARD(fought.weapon.card, CARD16(14));
+  CHECK_EQ(fought.weapon.attached_length, 0u);
+
+  /* Every monster fought with the weapon is attached to it, in the order they were fought. */
+  Player with_ten_full = player_at(MAX_HEALTH, CARD16(1A), none, 0);
+  Player second;
+  fight_monster(with_ten_full, CARD16(35), true, &fought);
+  fight_monster(fought, CARD16(04), true, &second);
+  CHECK_EQ(second.health, MAX_HEALTH);
+  CHECK_EQ(second.weapon.attached_length, 2u);
+  CHECK_CARD(second.weapon.attached[0], CARD16(35));
+  CHECK_CARD(second.weapon.attached[1], CARD16(04));
+
+  /* Hit points are floored at 0, and 0 hit points ends the game. */
+  Player hurt = player_at(8, NO_WEAPON, none, 0);
+  fight_monster(hurt, CARD16(3E), false, &fought);
+  CHECK_EQ(fought.health, 0u);
+}
+
+static void test_a_potion_heals_up_to_the_cap(void) {
+  Card none[1];
+  Player drunk;
+
+  drink_potion(player_at(8, NO_WEAPON, none, 0), CARD16(27), &drunk);
+  CHECK_EQ(drunk.health, 15u);
+  drink_potion(player_at(18, NO_WEAPON, none, 0), CARD16(2A), &drunk);
+  CHECK_EQ(drunk.health, MAX_HEALTH);
+  drink_potion(player_at(MAX_HEALTH, NO_WEAPON, none, 0), CARD16(22), &drunk);
+  CHECK_EQ(drunk.health, MAX_HEALTH);
+  /* A potion is not a weapon, and drinking one does not put the player in one. */
+  CHECK(!weapon_is_equipped(drunk.weapon));
+}
+
+static void test_zero_hit_points_end_the_game(void) {
+  Card none[1];
+  CHECK(is_dead(player_at(0, NO_WEAPON, none, 0)));
+  CHECK(!is_dead(player_at(1, NO_WEAPON, none, 0)));
+  CHECK(!is_dead(create_player()));
+}
+
 int main(void) {
   test_deck_is_the_standard_deck();
   test_removed_cards_are_the_red_face_cards();
@@ -593,6 +741,14 @@ int main(void) {
   test_engaging_more_than_three_cards();
   test_completing_a_room();
   test_completing_a_room_needs_the_deck_and_three_engagements();
+
+  test_a_player_starts_at_full_health();
+  test_hit_points_are_capped_and_floored();
+  test_equipping_a_weapon_discards_the_old_one();
+  test_a_weapon_is_used_against_what_it_can_still_be_used_against();
+  test_fighting_a_monster();
+  test_a_potion_heals_up_to_the_cap();
+  test_zero_hit_points_end_the_game();
 
   return test_summary();
 }

@@ -10,16 +10,12 @@ typedef enum {
   /** The action was allowed. */
   REASON_OK = 0,
   /** The player may not avoid a room after avoiding one. */
-  REASON_AVOID_AFTER_AVOID,
+  REASON_ROOM_ALREADY_AVOIDED,
   /** Only the cards of the room in play can be engaged, and only 3 of them. */
   REASON_CANNOT_ENGAGE_CARD,
   /** Completing a room needs 3 engaged cards and a deck that can deal the next room. */
   REASON_CANNOT_COMPLETE_ROOM,
-  /** Only the cards of the room that was engaged can be discarded. */
-  REASON_CANNOT_DISCARD_CARD,
-  /** A weapon is used on a monster it can no longer be used against. */
-  REASON_WEAPON_CANNOT_BE_USED,
-  /** The game is won, or lost, and nothing else can be done. */
+  /** Nothing can be done once the game is won or lost. */
   REASON_GAME_IS_OVER,
 } Reason;
 

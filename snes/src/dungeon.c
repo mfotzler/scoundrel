@@ -21,7 +21,7 @@ bool can_avoid_room(Dungeon dungeon) { return !dungeon.last_room_avoided; }
 
 Reason dungeon_avoid(Dungeon dungeon, Dungeon *next) {
   if (!can_avoid_room(dungeon)) {
-    return REASON_AVOID_AFTER_AVOID;
+    return REASON_ROOM_ALREADY_AVOIDED;
   }
 
   /* The room's cards go to the bottom of the deck, keeping the order they were dealt in, and a new

@@ -33,7 +33,7 @@ the deck leaves its own top cards	s/remaining.cards\[index\] = deck.cards\[drawn
 the refill lands on top of the deck	s/bottom.cards\[deck.length + index\] = cards\[index\];/bottom.cards[index] = cards[index];/	src/deck.c
 the refill forgets the cards it took	s/bottom.length = deck.length + count;/bottom.length = count;/	src/deck.c
 the avoid rule is inverted	s/return !dungeon.last_room_avoided;/return dungeon.last_room_avoided;/	src/dungeon.c
-the second avoid is accepted	s/return REASON_AVOID_AFTER_AVOID;/return REASON_OK;/	src/dungeon.c
+the second avoid is accepted	s/return REASON_ROOM_ALREADY_AVOIDED;/return REASON_OK;/	src/dungeon.c
 the room card outside the room is engaged	s/return REASON_CANNOT_ENGAGE_CARD;/return REASON_OK;/	src/dungeon.c
 the room is completed too early	s/return REASON_CANNOT_COMPLETE_ROOM;/return REASON_OK;/	src/dungeon.c
 the fourth engagement is allowed	s/dungeon.engaged_length >= ENGAGEMENTS_PER_ROOM/dungeon.engaged_length > ENGAGEMENTS_PER_ROOM/	src/dungeon.c
@@ -49,3 +49,11 @@ the room does not shrink	s/engaged.room_length = kept;/engaged.room_length = dun
 the kept card is dealt first	s/completed.room\[dealt\] = kept_card;/completed.room[0] = kept_card;/	src/dungeon.c
 the kept card is not in the room	s/completed.room_length = dealt + 1;/completed.room_length = dealt;/	src/dungeon.c
 a completed room is still avoided	s/completed.last_room_avoided = false;/completed.last_room_avoided = true;/	src/dungeon.c
+the hit point cap is one too high	s/if (health > MAX_HEALTH) {/if (health > MAX_HEALTH + 1) {/	src/player.c
+the hit point floor lets one through	s/if (health < 0) {/if (health < -1) {/	src/player.c
+the maximum is one hit point higher	s/#define MAX_HEALTH 20/#define MAX_HEALTH 21/	src/player.h
+a player starts hurt	s/player.health = INITIAL_HEALTH;/player.health = MAX_HEALTH - 1;/	src/player.c
+no weapon is a weapon of rank one	s/#define NO_CARD_RANK 0/#define NO_CARD_RANK 1/	src/player.h
+the equipped weapon is a weapon	s/{ return weapon.card.rank != NO_CARD_RANK; }/{ return weapon.card.rank == NO_CARD_RANK; }/	src/player.c
+a weapon can fight the monster it just fought	s/if (monster.rank >= weapon.attached\[index\].rank) {/if (monster.rank > weapon.attached[index].rank) {/	src/player.c
+a player at 0 hit points is alive	s/{ return player.health == 0; }/{ return player.health != 0; }/	src/player.c
