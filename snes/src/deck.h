@@ -37,7 +37,9 @@ uint8_t rng_below(Rng *rng, uint8_t bound);
 
 /** The shuffled deck: the reduced deck, shuffled in place with the register. */
 Deck build_shuffled_deck(Rng *rng);
-/** Shuffles cards in place, bottom card down: one step of the register per card. */
+/** Builds a deck out of cards, top first. The scenarios carry a deck order, and so do the tests. */
+Deck deck_of(const Card cards[], size_t length);
+/** Shuffles cards in place, bottom card down: one draw from the register per card. */
 void deck_shuffle(Card cards[], size_t length, Rng *rng);
 
 /** Whether the deck can still deal this many cards. The game is won when it cannot. */

@@ -77,6 +77,15 @@ Deck build_shuffled_deck(Rng *rng) {
   return deck;
 }
 
+Deck deck_of(const Card cards[], size_t length) {
+  Deck deck;
+  for (size_t index = 0; index < length; index++) {
+    deck.cards[index] = cards[index];
+  }
+  deck.length = length;
+  return deck;
+}
+
 bool deck_can_draw(Deck deck, size_t count) { return deck.length >= count; }
 
 Deck deck_draw(Deck deck, size_t count, Card out[]) {

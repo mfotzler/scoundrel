@@ -6,7 +6,11 @@
 
 #include "../src/cards.h"
 #include "../src/deck.h"
+#include "../src/dungeon.h"
 #include "test.h"
+
+/* Cards as the shared fixtures spell them: the suit in the high nibble, the rank in the low one. */
+#define CARD16(digits) card_from_byte((uint8_t)(0x##digits))
 
 static bool contains_card(const Card *cards, size_t length, Card wanted) {
   for (size_t index = 0; index < length; index++) {
@@ -376,6 +380,191 @@ static void test_the_deck_refills_at_the_bottom(void) {
   }
 }
 
+/* The tests spell cards the way the fixtures do, and deal with the suit and rank inside them. */
+static const uint8_t FIXTURE_ROOM[ROOM_SIZE] = {0x22, 0x13, 0x04, 0x35};
+
+static void fixture_room(Card out[ROOM_SIZE]) {
+  for (size_t index = 0; index < ROOM_SIZE; index++) {
+    out[index] = card_from_byte(FIXTURE_ROOM[index]);
+  }
+}
+
+/** Ranks 2 and up of spades, the deck the room scenarios are dealt from. */
+static void spades_run(Card out[], size_t count) {
+  for (size_t index = 0; index < count; index++) {
+    out[index] = card_of(SUIT_SPADES, (uint8_t)(index + MIN_RANK));
+  }
+}
+
+static Dungeon fixture(Deck deck, const Card room[], size_t room_length, const Card engaged[],
+                       size_t engaged_length, bool last_room_avoided) {
+  Dungeon dungeon;
+  dungeon.deck = deck;
+  for (size_t index = 0; index < room_length; index++) {
+    dungeon.room[index] = room[index];
+  }
+  dungeon.room_length = room_length;
+  for (size_t index = 0; index < engaged_length; index++) {
+    dungeon.engaged[index] = engaged[index];
+  }
+  dungeon.engaged_length = engaged_length;
+  dungeon.last_room_avoided = last_room_avoided;
+  return dungeon;
+}
+
+/** Nothing engaged, and nothing to engage, spelled as an empty list. */
+static const Card no_cards[1];
+
+/** Every card in the dungeon is in exactly one of its three places. */
+static size_t cards_in_play(Dungeon dungeon) {
+  return dungeon.deck.length + dungeon.room_length + dungeon.engaged_length;
+}
+
+static void test_create_dungeon_deals_a_room_from_the_top(void) {
+  Card cards[SCOUNDREL_DECK_SIZE];
+  size_t length = build_scoundrel_deck(cards);
+  Dungeon dungeon = create_dungeon(deck_of(cards, length));
+
+  CHECK_EQ(dungeon.room_length, ROOM_SIZE);
+  for (size_t index = 0; index < ROOM_SIZE; index++) {
+    CHECK_CARD(dungeon.room[index], cards[index]);
+  }
+  CHECK_EQ(dungeon.deck.length, SCOUNDREL_DECK_SIZE - ROOM_SIZE);
+  CHECK_EQ(dungeon.engaged_length, 0u);
+  CHECK(!dungeon.last_room_avoided);
+  CHECK_EQ(cards_in_play(dungeon), SCOUNDREL_DECK_SIZE);
+}
+
+static void test_avoiding_a_room(void) {
+  Card deck_cards[10];
+  spades_run(deck_cards, 10);
+  Card room[ROOM_SIZE];
+  fixture_room(room);
+  Dungeon dungeon = fixture(deck_of(deck_cards, 10), room, ROOM_SIZE, no_cards, 0, false);
+
+  Dungeon next;
+  CHECK_EQ(dungeon_avoid(dungeon, &next), REASON_OK);
+
+  /* The room cards go to the bottom of the deck, and the next room comes from its top. */
+  CHECK_EQ(next.deck.length, 10u);
+  for (size_t index = 0; index < ROOM_SIZE; index++) {
+    CHECK_CARD(next.deck.cards[next.deck.length - ROOM_SIZE + index], room[index]);
+    CHECK_CARD(next.room[index], deck_cards[index]);
+  }
+  CHECK(next.last_room_avoided);
+  CHECK_EQ(next.engaged_length, 0u);
+  CHECK_EQ(cards_in_play(next), 14u);
+
+  /* And the player may not avoid twice in a row. */
+  CHECK(!can_avoid_room(next));
+  CHECK_EQ(dungeon_avoid(next, &next), REASON_AVOID_AFTER_AVOID);
+}
+
+static void test_engaging_a_room_card(void) {
+  Card deck_cards[10];
+  spades_run(deck_cards, 10);
+  Card room[ROOM_SIZE];
+  fixture_room(room);
+  Dungeon dungeon = fixture(deck_of(deck_cards, 10), room, ROOM_SIZE, no_cards, 0, false);
+
+  for (size_t index = 0; index < ROOM_SIZE; index++) {
+    CHECK(can_engage_card(dungeon, room[index]));
+  }
+  CHECK(!can_engage_card(dungeon, CARD16(29)));
+
+  Dungeon next;
+  CHECK_EQ(dungeon_engage(dungeon, CARD16(29), &next), REASON_CANNOT_ENGAGE_CARD);
+
+  /* The engaged card leaves the room, the rest keep their order, and the engagement is recorded. */
+  CHECK_EQ(dungeon_engage(dungeon, room[1], &next), REASON_OK);
+  CHECK_EQ(next.room_length, ROOM_SIZE - 1);
+  CHECK_CARD(next.room[0], room[0]);
+  CHECK_CARD(next.room[1], room[2]);
+  CHECK_CARD(next.room[2], room[3]);
+  CHECK_EQ(next.engaged_length, 1u);
+  CHECK_CARD(next.engaged[0], room[1]);
+
+  /* Engagements are recorded in the order they happened, and a card cannot be engaged twice. */
+  Dungeon second;
+  CHECK_EQ(dungeon_engage(next, room[2], &second), REASON_OK);
+  CHECK_CARD(second.engaged[0], room[1]);
+  CHECK_CARD(second.engaged[1], room[2]);
+  CHECK_EQ(second.room_length, ROOM_SIZE - 2);
+  CHECK_CARD(second.room[0], room[0]);
+  CHECK_CARD(second.room[1], room[3]);
+  CHECK(!can_engage_card(second, room[1]));
+  CHECK_EQ(cards_in_play(second), 14u);
+}
+
+static void test_engaging_more_than_three_cards(void) {
+  Card deck_cards[10];
+  spades_run(deck_cards, 10);
+  Card room[ROOM_SIZE];
+  fixture_room(room);
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {room[2], room[0], room[3]};
+  Dungeon full = fixture(deck_of(deck_cards, 10), room, ROOM_SIZE, engaged, ENGAGEMENTS_PER_ROOM,
+                         false);
+
+  /* A room only has so many cards to engage. */
+  CHECK(!can_engage_card(full, room[1]));
+  Dungeon next;
+  CHECK_EQ(dungeon_engage(full, room[1], &next), REASON_CANNOT_ENGAGE_CARD);
+}
+
+static void test_completing_a_room(void) {
+  Card deck_cards[10];
+  spades_run(deck_cards, 10);
+  Card room[1] = {CARD16(39)};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(13), CARD16(04)};
+  Dungeon ready = fixture(deck_of(deck_cards, 10), room, 1, engaged, ENGAGEMENTS_PER_ROOM, true);
+
+  CHECK(can_complete_room(ready));
+  Dungeon next;
+  CHECK_EQ(dungeon_complete(ready, &next), REASON_OK);
+
+  /* Three cards are dealt from the deck and the room's last card is kept, dealt last. */
+  CHECK_EQ(next.room_length, ROOM_SIZE);
+  for (size_t index = 0; index < CARDS_DEALT_PER_ROOM; index++) {
+    CHECK_CARD(next.room[index], deck_cards[index]);
+  }
+  CHECK_CARD(next.room[CARDS_DEALT_PER_ROOM], room[0]);
+  for (size_t index = 0; index < next.deck.length; index++) {
+    CHECK_CARD(next.deck.cards[index], deck_cards[CARDS_DEALT_PER_ROOM + index]);
+  }
+  CHECK_EQ(next.deck.length, 7u);
+
+  /* The engaged cards left the game, and completing a room lifts the avoid restriction. */
+  CHECK_EQ(next.engaged_length, 0u);
+  CHECK(!next.last_room_avoided);
+  CHECK(can_avoid_room(next));
+  CHECK_EQ(cards_in_play(next), 11u);
+}
+
+static void test_completing_a_room_needs_the_deck_and_three_engagements(void) {
+  Card deck_cards[10];
+  spades_run(deck_cards, 10);
+  Card room[1] = {CARD16(39)};
+  Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD16(22), CARD16(13), CARD16(04)};
+
+  Card short_deck[2];
+  spades_run(short_deck, 2);
+
+  /* Two cards engaged is not three. */
+  Dungeon two = fixture(deck_of(deck_cards, 10), room, 1, engaged, 2, false);
+  CHECK(!can_complete_room(two));
+  Dungeon next;
+  CHECK_EQ(dungeon_complete(two, &next), REASON_CANNOT_COMPLETE_ROOM);
+
+  /* A deck that cannot deal the next room cannot complete one either. */
+  Dungeon starving = fixture(deck_of(short_deck, 2), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false);
+  CHECK(!can_complete_room(starving));
+  CHECK_EQ(dungeon_complete(starving, &next), REASON_CANNOT_COMPLETE_ROOM);
+
+  Dungeon empty_deck = fixture(deck_of(short_deck, 0), room, 1, engaged, ENGAGEMENTS_PER_ROOM, false);
+  CHECK(!can_complete_room(empty_deck));
+  CHECK_EQ(dungeon_complete(empty_deck, &next), REASON_CANNOT_COMPLETE_ROOM);
+}
+
 int main(void) {
   test_deck_is_the_standard_deck();
   test_removed_cards_are_the_red_face_cards();
@@ -397,6 +586,13 @@ int main(void) {
   test_the_shuffle_leaves_no_favourite_seat();
   test_the_deck_draws_from_the_top();
   test_the_deck_refills_at_the_bottom();
+
+  test_create_dungeon_deals_a_room_from_the_top();
+  test_avoiding_a_room();
+  test_engaging_a_room_card();
+  test_engaging_more_than_three_cards();
+  test_completing_a_room();
+  test_completing_a_room_needs_the_deck_and_three_engagements();
 
   return test_summary();
 }

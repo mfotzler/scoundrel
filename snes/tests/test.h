@@ -39,10 +39,11 @@ static inline void test_report(const char *expression, int line, bool passed) {
 #define CHECK_CARD(actual, expected)                                                             \
   test_report(#actual " == " #expected, __LINE__, is_same_card((actual), (expected)))
 
-/* A rule that refuses an action must say why in one id: the UI turns the id into text, so a rule
- * that fails without an id is a bug even when it refuses for the right reason. */
-#define CHECK_REFUSED(result) test_report(#result " refused", __LINE__, (result).reason != REASON_OK)
-#define CHECK_ACCEPTED(result) test_report(#result " accepted", __LINE__, (result).reason == REASON_OK)
+/* A rule that refuses an action says why with a reason id, and a rule that fails without one is a
+ * bug even when it refuses for the right reason. */
+#define CHECK_REFUSED(action, reason) test_report(#action " refused with " #reason, __LINE__, \
+                                                  (action) == (reason))
+#define CHECK_ACCEPTED(action) test_report(#action " accepted", __LINE__, (action) == REASON_OK)
 
 static inline int test_summary(void) {
   if (tests_failed == 0) {
