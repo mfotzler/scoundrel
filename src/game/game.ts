@@ -4,7 +4,7 @@
  */
 
 import { cardKind, cardValue, formatCard, type Card } from './cards.js';
-import { canDraw, type Random } from './deck.js';
+import { canDraw, type Deck, type Random } from './deck.js';
 import {
   CARDS_DEALT_PER_ROOM,
   ENGAGEMENTS_PER_ROOM,
@@ -14,6 +14,7 @@ import {
   canEngageCard as canEngageDungeonCard,
   completeRoom as completeDungeonRoom,
   createDungeon,
+  createDungeonWithDeck,
   engageCard as engageDungeonCard,
   InvalidAction,
   type Dungeon,
@@ -43,6 +44,12 @@ export interface FightOptions {
 
 export function createGame(random: Random): Game {
   return { dungeon: createDungeon(random), player: createPlayer(), potionDrunk: false };
+}
+
+/** Creates a game out of a deck in the order it deals its cards, so a shared scenario can name the
+ * deck instead of a seed the two implementations cannot share. */
+export function createGameWithDeck(deck: Deck): Game {
+  return { dungeon: createDungeonWithDeck(deck), player: createPlayer(), potionDrunk: false };
 }
 
 /** The game is lost at 0 health, won when the deck cannot deal the next room. */

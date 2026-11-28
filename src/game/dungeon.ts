@@ -7,7 +7,7 @@
  */
 
 import { buildScoundrelDeck, formatCard, isSameCard, type Card } from './cards.js';
-import { canDraw, draw, putBottom, shuffle, type Random } from './deck.js';
+import { canDraw, draw, putBottom, shuffle, type Deck, type Random } from './deck.js';
 
 export const ROOM_SIZE = 4;
 /** Engaging this many of the room's cards completes the room. */
@@ -27,9 +27,14 @@ export interface Dungeon {
 /** Thrown when an action is not allowed in the current state of the dungeon. */
 export class InvalidAction extends Error {}
 
-export function createDungeon(random: Random): Dungeon {
-  const { drawn, remaining } = draw(shuffle(buildScoundrelDeck(), random), ROOM_SIZE);
+/** Deals the room of 4 cards from the top of a deck that is already in the order it deals them. */
+export function createDungeonWithDeck(deck: Deck): Dungeon {
+  const { drawn, remaining } = draw(deck, ROOM_SIZE);
   return { deck: remaining, room: drawn, engaged: [], lastRoomAvoided: false };
+}
+
+export function createDungeon(random: Random): Dungeon {
+  return createDungeonWithDeck(shuffle(buildScoundrelDeck(), random));
 }
 
 /** The player may not avoid two rooms in a row. */

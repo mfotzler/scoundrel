@@ -25,6 +25,7 @@ export {
   canEngageCard,
   completeRoom,
   createGame,
+  createGameWithDeck,
   engageCard,
   gameStatus,
   score,
