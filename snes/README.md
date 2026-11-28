@@ -7,14 +7,14 @@ shaped the way it is. Read `research/README.md` first.
 
 ## Layout
 
-| Path                 | What lives there                                                                                                                                                                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/`               | Game logic in C. One module per rule, same names and meaning as `src/game`: `cards`, `deck`, `dungeon`, `player`, `game`. Pure logic only: no hardware, no drawing, no `pvsneslib.h`.           |
-| `cart/`              | The cartridge shell: `main.c` and rendering, the only files that may include `pvsneslib.h`.                                                                                                     |
-| `tests/`             | Host-side unit tests for the logic plus the scenario runner. These build with the host compiler, not the 65816 toolchain.                                                                       |
-| `fixtures/cases.txt` | Shared test scenarios. The same file drives the TypeScript tests (`tests/snes-fixtures.test.ts`) and the C tests (`make -C snes test`). This is the test oracle that replaces mutation testing. |
-| `tools/`             | Fixture tooling: regenerating the fixture checksum so both sides can prove they agree.                                                                                                          |
-| `research/`          | The port research, findings and open questions.                                                                                                                                                 |
+| Path                 | What lives there                                                                                                                                                                                            |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/`               | Game logic in C. One module per rule, same names and meaning as `src/game`: `cards`, `deck`, `dungeon`, `player`, `game`. Pure logic only: no hardware, no drawing, no `pvsneslib.h`.                       |
+| `cart/`              | The cartridge shell: `main.c` today, and the rendering that comes with the card art. The only files that may include `pvsneslib.h`, and the only ones the ROM build stages into `src/cart` (see `snes.mk`). |
+| `tests/`             | Host-side unit tests for the logic plus the scenario runner. These build with the host compiler, not the 65816 toolchain.                                                                                   |
+| `fixtures/cases.txt` | Shared test scenarios. The same file drives the TypeScript tests (`tests/snes-fixtures.test.ts`) and the C tests (`make -C snes test`). This is the test oracle that replaces mutation testing.             |
+| `tools/`             | Fixture tooling: regenerating the fixture checksum so both sides can prove they agree.                                                                                                                      |
+| `research/`          | The port research, findings and open questions.                                                                                                                                                             |
 
 ## Rules of engagement
 
@@ -28,6 +28,11 @@ These are not style preferences, they are what keeps a 65816 port testable:
   freed, there is no recursion.
 - **No side effects in the logic.** Every rule function takes the state by value and writes a
   result. Mutating the input is only allowed through the out parameter.
+- **State is handed back, never returned.** An aggregate (a deck, a dungeon, a player, a game) is
+  never a return value and never a local in a function that also takes one by value, and a function
+  that hands one on names it in a local first. The 65816 assembler addresses a stack frame through
+  one label with 8 bit displacements; `TOOLCHAIN.md` records the two assembler errors that were the
+  measurement, and `src/rules.h` states the shape.
 - **One module boundary with the hardware.** Only `snes/` may include `pvsneslib.h`. If the logic
   needs a message it returns a message id, and the UI looks up the text.
 - **Every rule change needs both sides green.** `make -C snes test` and `npm test` must both pass.
@@ -41,14 +46,15 @@ make -C snes mutation  # prove those tests fail when a rule is wrong
 make -C snes rom       # the ROM, needs PVSNESLIB_HOME pointing at a PVSnesLib release
 ```
 
-The host build needs no SNES toolchain at all, which is the point: the rules can be developed and
-tested without ever flashing a cartridge.
+`make -C snes rom` prints the ROM's sha256 and leaves `snes/build/rom/scoundrel.sfc`, which is what
+goes into an emulator. The host build needs no SNES toolchain at all, which is the point: the rules
+can be developed and tested without ever flashing a cartridge.
 
 ## Toolchain
 
 - `PVSnesLib` release `4.8.0` (https://github.com/alekmaul/pvsneslib/releases/latest), MIT licensed,
-  bundles the `816-tcc` C compiler and linker. Planned, not verified: `TOOLCHAIN.md` records exactly
-  what has been run on this machine and what has not.
+  bundles the `816-tcc` C compiler and linker. Verified on this machine: `TOOLCHAIN.md` records the
+  release, its checksum, the ROM it built and what the compiler and its assembler accept.
 - The host build needs no SNES toolchain and any host compiler, and it is the build that matters day
   to day. On a machine with no compiler at all it also runs in a container; `TOOLCHAIN.md` has the
   command that was verified.
@@ -57,13 +63,19 @@ tested without ever flashing a cartridge.
 
 ## Status
 
-Rules module: `cards`, `deck`, `dungeon`, `player` and `game` are ported and covered, and their
-checked-in mutants are killed. This is the whole rules module: the cartridge shell is what is left.
+Rules module: `cards`, `deck`, `dungeon`, `player` and `game` are ported and covered, their
+checked-in mutants are killed, and they compile and assemble for the 65816. This is the whole rules
+module: the cartridge shell is what is left.
+
+Cartridge shell: started, and it plays. `cart/main.c` draws the room, what was engaged, hit points,
+the weapon and what is attached to it, the cards left in the deck, and what the last action did or
+why it was refused, and the pad drives it. Text is the user interface until the card tiles exist
+(`research/port-plan.md` task 4). `make -C snes rom` builds `snes/build/rom/scoundrel.sfc`, and no
+emulator has run that ROM yet: `TOOLCHAIN.md` records the ROM checksum and says what is unverified.
 
 Shared scenarios: the fixture file, its C runner and the TypeScript test that reads it are all open
 work, which is why `make -C snes test` skips the scenario run until both sides of it exist.
 
-Cartridge shell: not started. `cart/`, `snes.mk` and the `PVSNESLIB_HOME` build exist as a build
-rule with nothing in it yet, and the toolchain spike (`research/port-plan.md` task 1) has to come
-before it. The card art, the room layout and the screen flow are the long tasks: see tasks 4 to 6 in
-`research/port-plan.md` and the decisions in `research/open-questions.md`.
+Cartridge art: not started. The card tiles, the font and the screen flow (title and game over
+screens) are the long tasks: see tasks 4 to 6 in `research/port-plan.md` and the decisions in
+`research/open-questions.md`.

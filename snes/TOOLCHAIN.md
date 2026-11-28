@@ -27,8 +27,8 @@ Current results:
 
 | Gate                     | Result                                                           |
 | ------------------------ | ---------------------------------------------------------------- |
-| `make -C snes test`      | green, `-Wall -Wextra -Werror -pedantic -std=c17`, 151989 checks |
-| `make -C snes mutation`  | green, 83 of 83 mutants killed, source tree checksum unchanged   |
+| `make -C snes test`      | green, `-Wall -Wextra -Werror -pedantic -std=c17`, 152045 checks |
+| `make -C snes mutation`  | green, 86 of 86 mutants killed, source tree checksum unchanged   |
 | `make -C snes fmt-check` | not run yet: `clang-format` is not in the `gcc` image either     |
 
 ## Measurements behind the rules
@@ -46,25 +46,59 @@ parts of the port no one can inspect by eye on a cartridge.
 Nothing here is a claim about the cartridge yet: the numbers above are host measurements of the
 rules module.
 
-## SNES toolchain: not verified
+## SNES toolchain: verified
 
-`PVSnesLib` is the plan of record (see `research/toolchains.md`), and the reason is that it bundles
-its own 65816 C compiler and linker rather than needing a licensed one.
+`PVSnesLib` is the toolchain of record (see `research/toolchains.md`), and the reason is that it
+bundles its own 65816 C compiler and linker rather than needing a licensed one.
 
-Not verified: it has not been downloaded, `PVSNESLIB_HOME` has not been exported, and no ROM has been
-built on this machine. `make -C snes rom` therefore reports that `PVSNESLIB_HOME` is not set, which
-is the truth rather than a failure.
+Installed 2026-11-26 and verified the same day:
 
-Pending, in the order `research/port-plan.md` task 1 puts them:
+| What                             | Value                                                                                                                                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| release                          | PVSnesLib `4.8.0`, `pvsneslib_480_linux.zip`                                                                                                                                                    |
+| archive sha256                   | `2ff760177c05fb1cf9f7eb33f5d430ffbac5bccaa90996d70f322f08405cee49`                                                                                                                              |
+| installed at                     | `/home/deck/tools/PVSnesLib-4.8.0`                                                                                                                                                              |
+| what the build of this repo uses | `devkitsnes/bin/816-tcc`, `devkitsnes/tools/816-opt`, `devkitsnes/tools/constify`, `devkitsnes/bin/wla-65816`, `devkitsnes/bin/wlalink`, `devkitsnes/snes_rules`, `pvsneslib/lib/HiROM_FastROM` |
 
-1. install a release and export `PVSNESLIB_HOME`;
-2. build the example ROM and load it in an emulator, to prove the build loop before any Scoundrel
-   code is written;
-3. record the release version that produced each ROM, the same way `package.json` pins npm packages;
-4. confirm the C compiler's dialect and any restrictions it has (the rules module is plain C17 with
-   no platform headers, which is the point of keeping it that way).
+The build runs in the same container as the host gates, with the toolchain mounted and exported:
+
+```sh
+podman run --rm -v $PWD:/work:z -v /home/deck/tools/PVSnesLib-4.8.0:/tools/pvsneslib:z \
+  -w /work --userns=keep-id -e PVSNESLIB_HOME=/tools/pvsneslib docker.io/library/gcc:14 make -C snes rom
+```
+
+`make -C snes rom` builds `snes/build/rom/scoundrel.sfc`: the toolchain compiles a source next to
+itself and links in the directory it is run from, and it runs a nested plain `make`, so the Makefile
+stages the cartridge into `build/rom` as `Makefile`, `src` and `src/cart` and the sub-make runs there.
+`snes.mk` is what is staged as that `Makefile`, and `devkitsnes/snes_rules` owns everything after
+that: the compiler, `816-opt`, `constify`, the assembler, the auto generated `hdr.asm` and the link.
+
+| ROM                            | Result                                                             |
+| ------------------------------ | ------------------------------------------------------------------ |
+| `snes/build/rom/scoundrel.sfc` | 524288 bytes, HiROM (8 banks of 64 KB), title `SCOUNDREL`          |
+| sha256                         | `643860052213f6d1580e0b765d4e8cb3aa14ad28743945479b1ebf29df87b4e1` |
+
+## What 816-tcc and its assembler accept
+
+The rules module is plain C17, and the cartridge compiler is not a plain C17 compiler. Measured by
+compiling the rules modules with `816-tcc -H -F` and assembling the result with `wla-65816`:
+
+| Construct or shape                                                                                                                                 | Finding                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| declarations in the first clause of a `for`                                                                                                        | rejected: the loop counter is declared before the loop instead                                                                                                                                                                                                                                         |
+| `_Static_assert`                                                                                                                                   | rejected: a static check is the `SCOUNDREL_STATIC_ASSERT` macro in `src/rules.h`                                                                                                                                                                                                                       |
+| declarations after a statement in a block, compound literals, struct copies, `long long`, `switch`, `//` comments, `snprintf`, `sprintf`, `sscanf` | accepted, and the toolchain's own `stdbool`, `stddef`, `stdint` and `stdio` headers are used                                                                                                                                                                                                           |
+| a struct returned by value                                                                                                                         | a copy of it lands in the caller's frame, so an aggregate never is one: every deck, dungeon, player and game comes out through an out parameter                                                                                                                                                        |
+| an aggregate local in a function that also takes an aggregate by value                                                                             | the frame grows past what the assembler can address: `INPUT_NUMBER: Out of 8-bit range.` then `ERROR: Couldn't parse "lda".`, which is what `wla-65816` says about `lda 141 + __game_engage_card_locals + 1,s`                                                                                         |
+| a function the compiler gives no frame at all, reading a parameter or handing one on                                                               | `PARSE_STACK: Unresolved reference to "__can_avoid_room_locals".` at link time: the assembler addresses a parameter through the frame label, and the compiler only emits that label for a function with a frame, so the field is named in a `volatile` local and an aggregate handed on in a plain one |
+
+The two errors above are what the shape rules in `src/rules.h` were written against. Both are
+cartridge facts, not preferences: 816-tcc is `tcc 0.9.25` with a WDC 65816 code generator
+(`PVSneslib` fork), and `816-opt` has no option to switch its folding off.
 
 ## Emulation: not verified
 
-No emulator has run a Scoundrel ROM yet. Mesen is the recommended debugger for stepping the rules
-through the real CPU; bsnes and Snes9x are the fallbacks for play testing.
+No emulator has run a Scoundrel ROM yet. Loading `snes/build/rom/scoundrel.sfc` is the next step: the
+screen it draws is the room, the pad drives it (left and right pick a card, `A` engages, `B` avoids,
+`X` takes the next room, `Y` or `START` shuffles a new game). Mesen is the recommended debugger for
+stepping the rules through the real CPU; bsnes and Snes9x are the fallbacks for play testing.
