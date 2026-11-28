@@ -27,8 +27,8 @@ Current results:
 
 | Gate                     | Result                                                           |
 | ------------------------ | ---------------------------------------------------------------- |
-| `make -C snes test`      | green, `-Wall -Wextra -Werror -pedantic -std=c17`, 151871 checks |
-| `make -C snes mutation`  | green, 51 of 51 mutants killed, source tree checksum unchanged   |
+| `make -C snes test`      | green, `-Wall -Wextra -Werror -pedantic -std=c17`, 151989 checks |
+| `make -C snes mutation`  | green, 83 of 83 mutants killed, source tree checksum unchanged   |
 | `make -C snes fmt-check` | not run yet: `clang-format` is not in the `gcc` image either     |
 
 ## Measurements behind the rules
