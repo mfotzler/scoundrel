@@ -7,14 +7,14 @@ shaped the way it is. Read `research/README.md` first.
 
 ## Layout
 
-| Path | What lives there |
-| --- | --- |
-| `src/` | Game logic in C. One module per rule, same names and meaning as `src/game`: `cards`, `deck`, `dungeon`, `player`, `game`. Pure logic only: no hardware, no drawing, no `pvsneslib.h`. |
-| `cart/` | The cartridge shell: `main.c` and rendering, the only files that may include `pvsneslib.h`. |
-| `tests/` | Host-side unit tests for the logic plus the scenario runner. These build with the host compiler, not the 65816 toolchain. |
+| Path                 | What lives there                                                                                                                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/`               | Game logic in C. One module per rule, same names and meaning as `src/game`: `cards`, `deck`, `dungeon`, `player`, `game`. Pure logic only: no hardware, no drawing, no `pvsneslib.h`.           |
+| `cart/`              | The cartridge shell: `main.c` and rendering, the only files that may include `pvsneslib.h`.                                                                                                     |
+| `tests/`             | Host-side unit tests for the logic plus the scenario runner. These build with the host compiler, not the 65816 toolchain.                                                                       |
 | `fixtures/cases.txt` | Shared test scenarios. The same file drives the TypeScript tests (`tests/snes-fixtures.test.ts`) and the C tests (`make -C snes test`). This is the test oracle that replaces mutation testing. |
-| `tools/` | Fixture tooling: regenerating the fixture checksum so both sides can prove they agree. |
-| `research/` | The port research, findings and open questions. |
+| `tools/`             | Fixture tooling: regenerating the fixture checksum so both sides can prove they agree.                                                                                                          |
+| `research/`          | The port research, findings and open questions.                                                                                                                                                 |
 
 ## Rules of engagement
 
@@ -36,8 +36,9 @@ These are not style preferences, they are what keeps a 65816 port testable:
 ## Building
 
 ```sh
-make -C snes test    # host compiler (gcc or clang): logic unit tests + fixture run
-make -C snes         # the ROM, needs PVSNESLIB_HOME pointing at a PVSnesLib release
+make -C snes test      # host compiler (any of cc, gcc, clang): logic unit tests, plus scenarios
+make -C snes mutation  # prove those tests fail when a rule is wrong
+make -C snes rom       # the ROM, needs PVSNESLIB_HOME pointing at a PVSnesLib release
 ```
 
 The host build needs no SNES toolchain at all, which is the point: the rules can be developed and
@@ -46,13 +47,23 @@ tested without ever flashing a cartridge.
 ## Toolchain
 
 - `PVSnesLib` release `4.8.0` (https://github.com/alekmaul/pvsneslib/releases/latest), MIT licensed,
-  bundles the `816-tcc` C compiler and linker. Status of the toolchain spike: `TOOLCHAIN.md`.
-- Emulators for testing: Mesen, bsnes, Snes9x. `make -C snes rom` prints the ROM path and its checksum,
-  and the checksum is what proves the emulator ran the same bytes we built.
+  bundles the `816-tcc` C compiler and linker. Planned, not verified: `TOOLCHAIN.md` records exactly
+  what has been run on this machine and what has not.
+- The host build needs no SNES toolchain and any host compiler, and it is the build that matters day
+  to day. On a machine with no compiler at all it also runs in a container; `TOOLCHAIN.md` has the
+  command that was verified.
+- Emulators for testing: Mesen, bsnes, Snes9x. `make -C snes rom` prints the ROM checksum, and the
+  checksum is what proves the emulator ran the same bytes we built.
 
 ## Status
 
-Logic port: `cards`, `deck`, `dungeon`, `player` and `game` are ported and covered by the host tests
-and the shared fixture. The cartridge shell is a scaffold: it renders text to a tile layer and reads
-the pad, but the card art, the room layout and the screen flow are open work — see
-`research/port-plan.md`, tasks 4 to 6, and `research/open-questions.md` for the decisions they need.
+Rules module: `cards` is ported and covered, and its checked-in mutants are killed. `deck`,
+`dungeon`, `player` and `game` are open, in that order, each against the same host test harness.
+
+Shared scenarios: the fixture file, its C runner and the TypeScript test that reads it are all open
+work, which is why `make -C snes test` skips the scenario run until both sides of it exist.
+
+Cartridge shell: not started. `cart/`, `snes.mk` and the `PVSNESLIB_HOME` build exist as a build
+rule with nothing in it yet, and the toolchain spike (`research/port-plan.md` task 1) has to come
+before it. The card art, the room layout and the screen flow are the long tasks: see tasks 4 to 6 in
+`research/port-plan.md` and the decisions in `research/open-questions.md`.
