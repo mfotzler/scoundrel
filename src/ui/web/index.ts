@@ -11,6 +11,7 @@ import {
   avoidRoom,
   canAvoidRoom,
   cardKind,
+  cardValue,
   completeRoom,
   createGame,
   createRandom,
@@ -36,6 +37,7 @@ import { dropSavedRun, readSavedRun, saveRun } from './save.js';
 /** The seed the shuffle is dealt with stays under 32 bits, the size of its generator. */
 const RANDOM_SEED_LIMIT = 2 ** 31;
 const LOG_LINES = 8;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The leaderboard's backend: the browser's own storage, no server involved. */
 const storage = localStorage;
@@ -142,6 +144,14 @@ const roomCardButton = (card: Card, playing: boolean): HTMLButtonElement => {
   button.type = 'button';
   button.className = `card card--${cardKind(card)}`;
   button.disabled = !playing;
+  button.style.setProperty('--power', String(cardValue(card)));
+  const cardType = cardKind(card);
+  const art = document.createElementNS(SVG_NS, 'svg');
+  art.setAttribute('class', `card-art card-art--${cardType}`);
+  art.setAttribute('aria-hidden', 'true');
+  const icon = document.createElementNS(SVG_NS, 'use');
+  icon.setAttribute('href', `#art-${cardType}`);
+  art.append(icon);
   const face = document.createElement('span');
   face.className = 'card-face';
   face.textContent = cardFace(card);
@@ -151,6 +161,7 @@ const roomCardButton = (card: Card, playing: boolean): HTMLButtonElement => {
   const kind = document.createElement('span');
   kind.className = 'card-kind';
   kind.textContent = KIND_LABELS[cardKind(card)];
+  button.prepend(art);
   button.append(face, effect, kind);
   button.addEventListener('click', () => onCard(card));
   return button;

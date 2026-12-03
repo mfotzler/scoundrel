@@ -118,8 +118,8 @@ main {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 4px;
+  gap: 2px;
+  padding: 2px 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: linear-gradient(160deg, var(--panel-soft), var(--panel));
@@ -177,6 +177,15 @@ main {
 
 .card--monster .card-kind {
   color: var(--monster);
+}
+
+/* Card art: the picture is the card — sized by its number against the card's own width, so a big potion fills the potion. */
+.card-art {
+  width: calc(28% + var(--power, 6) * 4%);
+  height: auto;
+  aspect-ratio: 1;
+  fill: currentColor;
+  filter: drop-shadow(0 0 calc(var(--power, 6) * 0.55px) currentColor);
 }
 
 .engaged {

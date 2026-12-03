@@ -17,6 +17,29 @@
     <script type="module" src="dist/ui/web/index.js"></script>
   </head>
   <body>
+    <svg id="card-art" aria-hidden="true" style="display: none">
+      <symbol id="art-weapon" viewBox="0 0 24 24">
+        <path d="M12 2 14.4 6v7h-4.8V6Z" />
+        <path d="M6.4 13.2h11.2v2.4H6.4Z" />
+        <path d="M10.8 15.6h2.4v3.4h-2.4Z" />
+        <path d="M10.2 20.4a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0Z" />
+      </symbol>
+      <symbol id="art-potion" viewBox="0 0 24 24">
+        <path d="M9.5 1.2h5v2.4h-5ZM10 3.6h4v3.4h-4Z" />
+        <path d="M12 7c-4.4 0-8 3.3-8 7.4 0 4.1 3.6 6.4 8 6.4s8-2.3 8-6.4C20 10.3 16.4 7 12 7Z" />
+        <path
+          fill-opacity="0.55"
+          d="M14.4 11.2a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0-3.4 0ZM8 15.4a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0Z"
+        />
+      </symbol>
+      <symbol id="art-monster" viewBox="0 0 24 24">
+        <path
+          fill-rule="evenodd"
+          d="M4 12.5a8 7.5 0 1 1 16 0a8 7.5 0 1 1-16 0ZM9.4 11a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0ZM13.6 11a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0ZM10.5 15a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0Z"
+        />
+        <path d="M6.6 6.5 4.4 2.4l4.4 2.2ZM17.4 6.5 19.6 2.4l-4.4 2.2Z" />
+      </symbol>
+    </svg>
     <header class="status" aria-label="Game status">
       <span class="brand">Scoundrel</span>
       <div class="chips">
