@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"
+    />
+    <meta name="theme-color" content="#0e1014" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="How to play Scoundrel: the dungeon room by room, read on a phone."
+    />
+    <title>Scoundrel — Rules</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="rules">
+      <h1>How to play</h1>
+      <p>
+        You hold no cards. The dungeon deals rooms to you, and you play the room, not your hand.
+        Work room by room until the deck runs out, or fall along the way.
+      </p>
+
+      <h2>Health</h2>
+      <p>
+        You start with 20 health, and nothing heals you past 20. Reach 0 or less and the dungeon
+        keeps you.
+      </p>
+
+      <h2>The deck</h2>
+      <p>A deck of cards, dealt from a standard 52 with a trim:</p>
+      <ul>
+        <li>every red face card is gone, along with the ace of diamonds and the ace of hearts</li>
+        <li>diamonds are weapons: twos through tens</li>
+        <li>hearts are potions: twos through tens</li>
+        <li>spades and clubs are monsters: twos through aces, and an ace hits hardest at 14</li>
+      </ul>
+
+      <h2>Rooms</h2>
+      <p>
+        Each room deals 4 cards face up. You have two ways out of it: complete the room, or avoid
+        it.
+      </p>
+
+      <h2>Avoiding a room</h2>
+      <p>
+        Avoid a room and its 4 cards go to the bottom of the deck, to be dealt with later. Avoid as
+        often as you like, but never two rooms in a row: an avoided room makes the next one a
+        must-fight.
+      </p>
+
+      <h2>Completing a room</h2>
+      <p>
+        Engage 3 of the room's 4 cards, in any order, and the room completes itself. The next room
+        is dealt from its leftovers: 3 new cards off the deck, plus the card you never touched.
+      </p>
+
+      <h2>Potions</h2>
+      <p>
+        A heart heals you for its number — a 3 of hearts mends 3 — capped at 20, then the card is
+        gone. Only one potion per room: engage a second heart in the same room and it does nothing
+        but discard itself.
+      </p>
+
+      <h2>Weapons</h2>
+      <p>
+        Engage a diamond to take it into your hand, no — onto your person: it is your weapon, and
+        its number is its strength. A 10 of diamonds soaks up 10 damage. Engage a better-looking
+        weapon and the old one is discarded, monsters hanging on it and all.
+      </p>
+
+      <h2>Fighting monsters</h2>
+      <p>
+        A monster hits you for its number: 4 of clubs is 4 damage, a jack is 11, a queen 12, a king
+        13, an ace 14. Fought with a weapon, the hit shrinks by the weapon's strength — a 4 of clubs
+        against a 2 of diamonds leaves you 2 damage down. The monster is discarded either way, and
+        the weapon's protection never changes: it is what the weapon may still be used against that
+        wears out.
+      </p>
+
+      <h2>A weapon wears out</h2>
+      <p>
+        Every monster you fight attaches itself to the weapon you fought it with. From then on the
+        weapon can only fight monsters lower than the lowest monster already hanging on it — the 6
+        of clubs fought with a 4 of diamonds means the 4 can never touch a 7 again. The weapon's
+        chip shows its attached monsters heaviest first, so the lowest — your ceiling — is the last
+        thing in the list. Take a new weapon and every attached monster dies with the old one.
+      </p>
+
+      <h2>Winning, losing, scoring</h2>
+      <ul>
+        <li>win when the deck has no cards left to deal a room</li>
+        <li>lose at 0 health</li>
+        <li>
+          score drops by every monster left in the deck when you finish; win, and your remaining
+          health is score too
+        </li>
+      </ul>
+    </main>
+
+    <nav class="menu" aria-label="Menu">
+      <a href="index.html" class="big primary">Back to the game</a>
+    </nav>
+  </body>
+</html>

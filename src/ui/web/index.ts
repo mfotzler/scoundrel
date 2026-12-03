@@ -60,6 +60,7 @@ const dom = {
   log: require('log'),
   leaderboardList: require('leaderboard-list'),
   newGame: require('new-game') as HTMLButtonElement,
+  rules: require('rules') as HTMLButtonElement,
   scores: require('scores') as HTMLButtonElement,
   fight: require('fight') as HTMLDialogElement,
   fightTitle: require('fight-title'),
@@ -285,6 +286,7 @@ dom.avoid.addEventListener('click', () => {
 });
 
 dom.newGame.addEventListener('click', start);
+dom.rules.addEventListener('click', () => window.location.assign('rules.html'));
 
 dom.scores.addEventListener('click', openLeaderboardDialog);
 dom.leaderboardClear.addEventListener('click', () => {

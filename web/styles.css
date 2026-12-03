@@ -213,6 +213,14 @@ main {
   cursor: default;
 }
 
+/* The rules page is reachable by link, so the back button is a link too. */
+a.big {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -330,6 +338,30 @@ dialog h2 {
 .entry-empty {
   color: var(--muted);
   font-size: 0.75rem;
+}
+
+/* The rules page: the whole dungeon, as prose, in the player's own browser. */
+.rules h1 {
+  margin: 4px 0;
+  font-size: 1.3rem;
+}
+
+.rules h2 {
+  margin: 12px 0 0;
+  font-size: 1.08rem;
+  color: var(--weapon);
+}
+
+.rules p,
+.rules ul {
+  margin: 0;
+}
+
+.rules ul {
+  padding: 0 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 @keyframes fade-in {
