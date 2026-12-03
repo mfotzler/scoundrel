@@ -68,3 +68,14 @@ Progress tracker. Mark tasks `[x]` when done. Game logic lives in `src/game`, UI
 - [x] Mutation tests pass Stryker thresholds (`src/game` only): 100% score
 - [x] Coverage and mutation coverage for all game logic: 100% statements, branches, functions, lines
 - [x] Lint/format: ESLint (flat config, type-aware rules via `tsconfig.eslint.json`) + Prettier; `npm run check` runs typecheck, lint, format check and tests
+
+## Phase 8 — Web frontend (PWA)
+
+- [x] Web UI module (`src/ui/web`) drives `src/game` only: no game rules of its own
+- [x] App shell in `web/`: phone-sized layout, big tap targets, sticky status chips and menu, dark theme
+- [x] Play by tapping: room cards, avoid the room, fight sheet with damage previews, auto-completed rooms
+- [x] Game over screen with the final score
+- [x] Leaderboard in localStorage: date/time and score only, best 10 kept, no server
+- [x] Installable PWA: manifest, service worker (network first, cached offline), icons, phone viewport
+- [x] Dev server serving the app shell and the compiled modules (`npm run web`, `HOST`/`PORT`)
+- [x] Acceptance tests: the page provides every element the UI reaches for, manifest and icons resolve, leaderboard ordering and cap

@@ -4,7 +4,7 @@ This is an implementation of the single player card game, Scoundrel.
 
 # Tech
 
-This is a typescript project using nvm and node 26. The user interface is separate from the game logic. The first user interface will be a command line terminal one.
+This is a typescript project using nvm and node 26. The user interface is separate from the game logic. There are two user interfaces: a command line terminal one and a web frontend that plays on a phone.
 
 Unit tests and mutation tests are a must. We want good code quality.
 
@@ -12,10 +12,12 @@ Unit tests and mutation tests are a must. We want good code quality.
 
 - `src/game` — game logic only: cards, deck, dungeon rooms, player (health and weapons), and the game itself (win, loss, score). No UI imports.
 - `src/ui/cli` — the command line terminal UI: drives `src/game` and renders it. No game rules of its own.
+- `src/ui/web` — the web frontend: drives `src/game` in the browser and keeps finished runs in a localStorage leaderboard. No game rules of its own. The app shell it renders into lives in `web/`.
 
 ## Scripts
 
 - `npm run build` — compile TypeScript to `dist/`
+- `npm run watch` — compile TypeScript to `dist/` on every change
 - `npm run typecheck` — typecheck without emitting
 - `npm run lint` — ESLint (flat config, type-aware rules)
 - `npm run format` — Prettier write; `npm run format:check` to check only
@@ -24,6 +26,8 @@ Unit tests and mutation tests are a must. We want good code quality.
 - `npm run mutation` — run mutation tests with Stryker
 - `npm run check` — typecheck, lint, format check and tests together
 - `npm run play` — build, then play in the terminal (`node dist/ui/cli/index.js`)
+- `npm run web` — build, then serve the web frontend (`node scripts/serve-web.mjs`)
+- `npm run dev` — serve the web frontend while `dist/` rebuilds on every change
 
 # Rules
 
@@ -111,3 +115,15 @@ The game is lost if the user reaches 0 or less hit points.
 # Scoring
 
 The user receives negative score for the sum of all monsters remaining in the dungeon deck. In the winning case, the user receives positive score for their remaining hit points.
+
+# Web UI
+
+`npm run web` builds and serves the web frontend. The server prints a localhost url and the lan urls, so a phone on the same network plays it straight from the browser.
+
+While developing, `npm run dev` serves the frontend and keeps rebuilding `dist/` on every change: no server restart, no bundler step. A browser reload shows the latest compile.
+
+- Played by tapping: the room's cards, avoiding the room, and a fight sheet that shows the damage each way would take. A cancel button backs out of the sheet without engaging, so thinking it over costs nothing. A room completes itself once 3 of its 4 cards are engaged, so there is nothing to confirm.
+- The leaderboard is localStorage only: the best 10 scores, each shown with the date and time it was earned. Nothing goes to a server.
+- Deploy: the page reaches its stylesheet and UI module through relative paths, so `web/index.html`, `web/styles.css` and `dist/` drop side by side into any folder on the server, the domain root included, and play from that folder's url.
+
+`HOST` and `PORT` steer the dev server (it listens on `0.0.0.0:4173` by default). The browser loads the modules `tsc` emitted: there is no bundler.
