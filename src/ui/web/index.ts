@@ -31,6 +31,7 @@ import {
   recordRun,
   type LeaderboardEntry,
 } from './leaderboard.js';
+import { dropSavedRun, readSavedRun, saveRun } from './save.js';
 
 /** The seed the shuffle is dealt with stays under 32 bits, the size of its generator. */
 const RANDOM_SEED_LIMIT = 2 ** 31;
@@ -177,6 +178,12 @@ const render = (): void => {
 
   dom.avoid.disabled = !canAvoidRoom(current);
   dom.avoid.title = dom.avoid.disabled ? 'You may not avoid a room after avoiding one.' : '';
+
+  if (playing) {
+    saveRun(storage, current, roomsCleared);
+  } else {
+    dropSavedRun(storage);
+  }
 };
 
 /** Engages a card, reports what it did, and completes the room after the third. */
@@ -304,7 +311,15 @@ dom.overBack.addEventListener('click', () => dom.over.close());
 
 const boot = (): void => {
   renderLeaderboard();
-  start();
+  const saved = readSavedRun(storage);
+  if (saved === undefined) {
+    start();
+    return;
+  }
+  game = saved.game;
+  roomsCleared = saved.roomsCleared;
+  say(['The dungeon picks up where you left it.']);
+  render();
 };
 
 boot();
