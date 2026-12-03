@@ -124,6 +124,6 @@ While developing, `npm run dev` serves the frontend and keeps rebuilding `dist/`
 
 - Played by tapping: the room's cards, avoiding the room, and a fight sheet that shows the damage each way would take. A cancel button backs out of the sheet without engaging, so thinking it over costs nothing. A room completes itself once 3 of its 4 cards are engaged, so there is nothing to confirm.
 - The leaderboard is localStorage only: the best 10 scores, each shown with the date and time it was earned. Nothing goes to a server.
-- Deploy: the page reaches its stylesheet and UI module through relative paths, so `web/index.html`, `web/styles.css` and `dist/` drop side by side into any folder on the server, the domain root included, and play from that folder's url.
+- Deploy: the page reaches its stylesheet and UI module through relative paths, so `web/index.html`, `web/styles.css` and `dist/` drop side by side into any folder on the server, the domain root included, and play from that folder's url. GitHub Pages is preassembled for you: `.github/workflows/deploy-pages.yaml` compiles and publishes the frontend on every push to main — turn it on once under Settings → Pages → Source: GitHub Actions.
 
 `HOST` and `PORT` steer the dev server (it listens on `0.0.0.0:4173` by default). The browser loads the modules `tsc` emitted: there is no bundler.
