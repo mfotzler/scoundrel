@@ -79,3 +79,9 @@ Progress tracker. Mark tasks `[x]` when done. Game logic lives in `src/game`, UI
 - [x] Installable PWA: manifest, service worker (network first, cached offline), icons, phone viewport
 - [x] Dev server serving the app shell and the compiled modules (`npm run web`, `HOST`/`PORT`)
 - [x] Acceptance tests: the page provides every element the UI reaches for, manifest and icons resolve, leaderboard ordering and cap
+
+## Phase 10 — Scoring: the win forgives its leftovers
+
+- [x] Winning scores the remaining hit points alone: monsters left in the deck are forgiven
+- [x] Only a loss pays for the monsters remaining in the dungeon deck
+- [x] Unit, fixture, and UI tests for both scoring paths

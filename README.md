@@ -114,7 +114,7 @@ The game is lost if the user reaches 0 or less hit points.
 
 # Scoring
 
-The user receives negative score for the sum of all monsters remaining in the dungeon deck. In the winning case, the user receives positive score for their remaining hit points.
+The user receives negative score for the sum of all monsters remaining in the dungeon deck when they lose. In the winning case, the user receives positive score for their remaining hit points, and the monsters left in the deck are forgiven.
 
 # Web UI
 
