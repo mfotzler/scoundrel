@@ -322,6 +322,11 @@ dom.overBack.addEventListener('click', () => dom.over.close());
 
 const boot = (): void => {
   renderLeaderboard();
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      void navigator.serviceWorker.register('sw.js').catch(() => undefined);
+    });
+  }
   const saved = readSavedRun(storage);
   if (saved === undefined) {
     start();
