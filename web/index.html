@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"
+    />
+    <meta name="theme-color" content="#0e1014" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Scoundrel: a single-player dungeon card game that plays in the browser, phone-sized."
+    />
+    <title>Scoundrel</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="dist/ui/web/index.js"></script>
+  </head>
+  <body>
+    <header class="status" aria-label="Game status">
+      <span class="brand">Scoundrel</span>
+      <div class="chips">
+        <span class="chip chip--health" id="health">♥ 20/20</span>
+        <span class="chip" id="weapon">no weapon</span>
+        <span class="chip" id="potion">♥ potion free</span>
+        <span class="chip" id="rooms">rooms 0</span>
+        <span class="chip" id="deck">deck 0</span>
+        <span class="chip" id="engaged-count">0/3 engaged</span>
+      </div>
+    </header>
+
+    <main>
+      <div class="room" id="room" role="group" aria-label="Dungeon room"></div>
+      <p class="engaged" id="engaged" hidden></p>
+      <div class="controls">
+        <button type="button" id="avoid" class="big">Avoid room</button>
+      </div>
+      <ul class="log" id="log" aria-live="polite"></ul>
+    </main>
+
+    <nav class="menu" aria-label="Menu">
+      <button type="button" id="new-game" class="big primary">New game</button>
+      <button type="button" id="scores" class="big">Leaderboard</button>
+    </nav>
+
+    <dialog id="over" aria-label="Game over">
+      <h2 id="over-result">The game continues.</h2>
+      <p class="score-line" id="over-score">Score: 0</p>
+      <p class="note">Score saved to the leaderboard on this device.</p>
+      <div class="dialog-actions">
+        <button type="button" id="over-new-game" class="big primary">New game</button>
+        <button type="button" id="over-scores" class="big">Leaderboard</button>
+        <button type="button" id="over-back" class="big">Back</button>
+      </div>
+    </dialog>
+
+    <dialog id="fight" aria-label="Fight">
+      <h2 id="fight-title">Fight?</h2>
+      <p class="note" id="fight-note"></p>
+      <div class="stack" id="fight-options"></div>
+      <div class="dialog-actions">
+        <button type="button" id="fight-cancel" class="big">Cancel</button>
+      </div>
+    </dialog>
+
+    <dialog id="leaderboard" aria-label="Leaderboard">
+      <h2>Leaderboard</h2>
+      <ol class="leaderboard" id="leaderboard-list"></ol>
+      <p class="note">Scores live in this device's storage only. The best 10 are kept.</p>
+      <div class="dialog-actions">
+        <button type="button" id="leaderboard-clear" class="big">Clear</button>
+        <button type="button" id="leaderboard-close" class="big">Close</button>
+      </div>
+    </dialog>
+  </body>
+</html>

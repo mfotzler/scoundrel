@@ -2,7 +2,15 @@
  * Game logic module: pure, side-effect-free Scoundrel rules. No UI dependencies.
  */
 
-export { cardKind, cardValue, formatCard, rankLabel, type Card, type CardKind } from './cards.js';
+export {
+  cardKind,
+  cardValue,
+  formatCard,
+  rankLabel,
+  type Card,
+  type CardKind,
+  type Suit,
+} from './cards.js';
 export { createRandom, type Random } from './deck.js';
 export {
   InvalidAction,
