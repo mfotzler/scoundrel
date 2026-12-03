@@ -110,15 +110,20 @@ Reason game_complete_room(Game game, Game *next) {
   return REASON_OK;
 }
 
+/* Winning pays the hit points left and forgives the deck's leftovers; only a
+ * loss pays for the monsters still sitting in the dungeon deck. */
 int score(Game game) {
   int monsters = 0;
   size_t index;
-  for (index = 0; index < game.dungeon.deck.length; index++) {
-    Card card = game.dungeon.deck.cards[index];
-    if (card_kind(card) == KIND_MONSTER) {
-      monsters += (int) card_value(card);
+  volatile GameStatus status = game_status(game);
+  if (status != STATUS_WON) {
+    for (index = 0; index < game.dungeon.deck.length; index++) {
+      Card card = game.dungeon.deck.cards[index];
+      if (card_kind(card) == KIND_MONSTER) {
+        monsters += (int) card_value(card);
+      }
     }
   }
-  int prize = game_status(game) == STATUS_WON ? (int) game.player.health : 0;
+  int prize = status == STATUS_WON ? (int) game.player.health : 0;
   return prize - monsters;
 }

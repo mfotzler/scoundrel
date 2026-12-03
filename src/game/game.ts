@@ -120,13 +120,15 @@ export function avoidRoom(game: Game): Game {
 }
 
 /**
- * Score: the monsters left in the dungeon deck count against the player, and
- * winning rewards them with their remaining hit points.
+ * Score: winning pays the hit points left and forgives the deck's leftovers;
+ * only a loss pays for the monsters still sitting in the dungeon deck.
  */
 export function score(game: Game): number {
-  const remainingMonsters = game.dungeon.deck
-    .filter((card) => cardKind(card) === 'monster')
-    .reduce((total, card) => total + cardValue(card), 0);
-  const prize = gameStatus(game) === 'won' ? game.player.health : 0;
-  return prize - remainingMonsters;
+  const won = gameStatus(game) === 'won';
+  const remainingMonsters = won
+    ? 0
+    : game.dungeon.deck
+        .filter((card) => cardKind(card) === 'monster')
+        .reduce((total, card) => total + cardValue(card), 0);
+  return (won ? game.player.health : 0) - remainingMonsters;
 }
