@@ -80,7 +80,8 @@ the weapon is never asked for	s/fight_monster(game.player, card, use_weapon, \&n
 the reasons for completing are swapped	s/REASON_GAME_IS_OVER : REASON_CANNOT_COMPLETE_ROOM;/REASON_CANNOT_COMPLETE_ROOM : REASON_GAME_IS_OVER;/	src/game.c
 the score counts the monsters that are gone	s/    if (card_kind(card) == KIND_MONSTER) {/    if (card_kind(card) != KIND_MONSTER) {/	src/game.c
 the score subtracts what it counted	s/      monsters += (int) card_value(card);/      monsters -= (int) card_value(card);/	src/game.c
-the prize is paid for playing	s/  int prize = game_status(game) == STATUS_WON ? (int) game.player.health : 0;/  int prize = game_status(game) == STATUS_PLAYING ? (int) game.player.health : 0;/	src/game.c
+the prize is paid for playing	s/  int prize = status == STATUS_WON ? (int) game.player.health : 0;/  int prize = status == STATUS_PLAYING ? (int) game.player.health : 0;/	src/game.c
 the score is the monsters less the prize	s/  return prize - monsters;/  return monsters - prize;/	src/game.c
 the game starts with nothing to deal	s/create_dungeon(dealt_from, \&out->dungeon);/create_dungeon(deck_of(dealt_from.cards, 0), \&out->dungeon);/	src/game.c
 the game starts with the potion drunk	s/out->potion_drunk = false;/out->potion_drunk = true;/	src/game.c
+the win counts its monsters and the loss is forgiven	s/  volatile GameStatus status = game_status(game);/  volatile GameStatus status = STATUS_LOST;/	src/game.c

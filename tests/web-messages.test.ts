@@ -49,6 +49,19 @@ describe('score line', () => {
     });
     expect(scoreLine(won)).toBe('Score: 8');
   });
+
+  it('forgives the monsters a win left in the deck', () => {
+    const won = game({
+      dungeon: {
+        deck: [card('spades', 4), card('clubs', 9)],
+        room: [],
+        engaged: engaged(3),
+        lastRoomAvoided: false,
+      },
+      player: { health: 8 },
+    });
+    expect(scoreLine(won)).toBe('Score: 8');
+  });
 });
 
 describe('engagement messages', () => {

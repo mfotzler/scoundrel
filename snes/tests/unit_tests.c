@@ -941,7 +941,7 @@ static void test_completing_the_room_in_the_game(void) {
   CHECK_EQ(game_complete_room(two, &next), REASON_CANNOT_COMPLETE_ROOM);
 }
 
-static void test_the_score_counts_the_monsters_left_behind(void) {
+static void test_the_score_forgives_the_monsters_left_on_a_win(void) {
   Card monsters[4] = {CARD(32), CARD(03), CARD(15), CARD(24)};
   Card keep[1] = {CARD(39)};
   Card none[1] = {NO_CARD};
@@ -953,14 +953,22 @@ static void test_the_score_counts_the_monsters_left_behind(void) {
   Game potions = scenario_with_dungeon(fixture(cards_as_deck(mixed, 3), keep, 1, none, 0, false));
   CHECK_EQ(score(potions), -2);
 
-  /* Winning rewards the player with the hit points they have left. */
+  /* Winning pays the hit points left. */
   Card two_monsters[2] = {CARD(32), CARD(03)};
   Card empty[1] = {NO_CARD};
   Card engaged[ENGAGEMENTS_PER_ROOM] = {CARD(22), CARD(04), CARD(15)};
   Game won = scenario(fixture(cards_as_deck(two_monsters, 2), empty, 0, engaged, ENGAGEMENTS_PER_ROOM, false),
                       player_at(8, NO_WEAPON, none, 0), false);
   CHECK_EQ(game_status(won), STATUS_WON);
-  CHECK_EQ(score(won), 3);
+  CHECK_EQ(score(won), 8);
+
+  /* A win never counts the monsters it left in the deck. */
+  Card leftovers[2] = {CARD(02), CARD(03)};
+  Game won_with_leftovers = scenario(
+      fixture(cards_as_deck(leftovers, 2), empty, 0, engaged, ENGAGEMENTS_PER_ROOM, false),
+      player_at(5, NO_WEAPON, none, 0), false);
+  CHECK_EQ(game_status(won_with_leftovers), STATUS_WON);
+  CHECK_EQ(score(won_with_leftovers), 5);
 
   /* A lost game gets no prize for hit points it does not have. */
   Game lost = scenario(
@@ -1012,7 +1020,7 @@ int main(void) {
   test_the_game_is_won_when_the_deck_cannot_deal();
   test_avoiding_the_room_in_the_game();
   test_completing_the_room_in_the_game();
-  test_the_score_counts_the_monsters_left_behind();
+  test_the_score_forgives_the_monsters_left_on_a_win();
 
   return test_summary();
 }

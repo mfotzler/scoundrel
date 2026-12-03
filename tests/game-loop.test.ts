@@ -263,10 +263,26 @@ describe('score', () => {
     );
   });
 
-  it('rewards the player with their remaining hit points on winning', () => {
+  it('rewards a win with the remaining hit points', () => {
     expect(
       score(game({ ...outOfCards([card('spades', 2), card('clubs', 3)]), player: playerAt(8) })),
-    ).toBe(3);
+    ).toBe(8);
+  });
+
+  it('forgives the monsters left in the deck when the dungeon is won', () => {
+    expect(
+      score(
+        game({
+          dungeon: {
+            deck: [card('clubs', 2), card('clubs', 3)],
+            room: [],
+            engaged: [card('hearts', 2), card('clubs', 4), card('diamonds', 5)],
+            lastRoomAvoided: false,
+          },
+          player: playerAt(4),
+        }),
+      ),
+    ).toBe(4);
   });
 
   it('gives no hit point prize to a lost game', () => {

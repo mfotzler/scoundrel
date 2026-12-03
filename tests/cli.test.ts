@@ -211,7 +211,7 @@ describe('completing the room', () => {
 });
 
 describe('game over', () => {
-  it('wins when the deck cannot deal the next room, scoring hit points minus monsters left', async () => {
+  it('wins when the deck cannot deal the next room, scoring hit points and no monster penalty', async () => {
     const terminal = await run(
       ['1', '1', '1', 'quit'],
       game({
@@ -225,7 +225,7 @@ describe('game over', () => {
       }),
     );
     expect(terminal.output).toContain('You beat the dungeon.');
-    expect(terminal.output).toContain('Score: 10');
+    expect(terminal.output).toContain('Score: 15');
   });
 
   it('loses at 0 hit points, with no hit point prize', async () => {

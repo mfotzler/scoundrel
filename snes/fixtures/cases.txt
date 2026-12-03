@@ -51,7 +51,7 @@ expect health 20
 expect weapon 00
 expect attached none
 expect status won
-expect score 18
+expect score 20
 expect avoided no
 expect potion-drunk yes
 end
@@ -168,7 +168,7 @@ expect health 20
 expect weapon 1a
 expect attached 3a 39
 expect status won
-expect score 18
+expect score 20
 expect avoided no
 expect potion-drunk no
 end
@@ -184,7 +184,7 @@ expect health 6
 expect weapon 1a
 expect attached 3a
 expect status won
-expect score 4
+expect score 6
 expect avoided no
 expect potion-drunk no
 end
@@ -203,4 +203,20 @@ expect score 0
 expect avoided yes
 expect potion-drunk no
 end
-checksum 86f8ed4b54e44df7
+case a win forgives the monsters left in the deck
+deck 36 35 34 16 02 03
+engage 36 no-weapon
+engage 35 no-weapon
+engage 34 no-weapon
+expect deck 02 03
+expect room 16
+expect engaged 36 35 34
+expect health 5
+expect weapon 00
+expect attached none
+expect status won
+expect score 5
+expect avoided no
+expect potion-drunk no
+end
+checksum f90bb52908874eff
