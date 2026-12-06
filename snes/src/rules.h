@@ -41,6 +41,8 @@ typedef enum {
   REASON_OK = 0,
   /** The player may not avoid a room after avoiding one. */
   REASON_ROOM_ALREADY_AVOIDED,
+  /** The player may not avoid a room after engaging one of its cards. */
+  REASON_ROOM_ALREADY_ENGAGED,
   /** Only the cards of the room in play can be engaged, and only 3 of them. */
   REASON_CANNOT_ENGAGE_CARD,
   /** Completing a room needs 3 engaged cards and a deck that can deal the next room. */

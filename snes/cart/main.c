@@ -103,6 +103,8 @@ static const char *reason_text(Reason reason) {
       return "";
     case REASON_ROOM_ALREADY_AVOIDED:
       return "no avoiding twice in a row";
+    case REASON_ROOM_ALREADY_ENGAGED:
+      return "you engaged a card of the room";
     case REASON_CANNOT_ENGAGE_CARD:
       return "that card is not in the room";
     case REASON_CANNOT_COMPLETE_ROOM:

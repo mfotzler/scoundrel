@@ -37,15 +37,19 @@ export function createDungeon(random: Random): Dungeon {
   return createDungeonWithDeck(shuffle(buildScoundrelDeck(), random));
 }
 
-/** The player may not avoid two rooms in a row. */
+/** The player may not avoid two rooms in a row, nor a room they already engaged a card of. */
 export function canAvoidRoom(dungeon: Dungeon): boolean {
-  return !dungeon.lastRoomAvoided;
+  return !dungeon.lastRoomAvoided && dungeon.engaged.length === 0;
 }
 
 /** Avoids the room: its cards go to the bottom of the deck and a new room is dealt. */
 export function avoidRoom(dungeon: Dungeon): Dungeon {
   if (!canAvoidRoom(dungeon)) {
-    throw new InvalidAction('You may not avoid a room after avoiding one.');
+    throw new InvalidAction(
+      dungeon.engaged.length > 0
+        ? 'You may not avoid a room after engaging one of its cards.'
+        : 'You may not avoid a room after avoiding one.',
+    );
   }
   const { drawn, remaining } = draw(putBottom(dungeon.deck, dungeon.room), ROOM_SIZE);
   return { deck: remaining, room: drawn, engaged: [], lastRoomAvoided: true };

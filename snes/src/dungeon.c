@@ -26,14 +26,15 @@ void create_dungeon(Deck deck, Dungeon *out) {
 }
 
 bool can_avoid_room(Dungeon dungeon) {
-  /* The flag the rule is about, kept where the frame can address it: see rules.h. */
+  /* The flags the rules are about, kept where the frame can address them: see rules.h. */
   volatile bool avoided = dungeon.last_room_avoided;
-  return !avoided;
+  volatile bool engaged = dungeon.engaged_length != 0;
+  return !avoided && !engaged;
 }
 
 Reason dungeon_avoid(Dungeon dungeon, Dungeon *next) {
   if (!can_avoid_room(dungeon)) {
-    return REASON_ROOM_ALREADY_AVOIDED;
+    return dungeon.engaged_length != 0 ? REASON_ROOM_ALREADY_ENGAGED : REASON_ROOM_ALREADY_AVOIDED;
   }
 
   /* The room's cards go to the bottom of the deck, keeping the order they were dealt in, and a new

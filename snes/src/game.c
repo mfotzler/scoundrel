@@ -32,8 +32,9 @@ bool game_can_avoid_room(Game game) {
 }
 
 Reason game_avoid_room(Game game, Game *next) {
-  if (!game_can_avoid_room(game)) {
-    return game_status(game) != STATUS_PLAYING ? REASON_GAME_IS_OVER : REASON_ROOM_ALREADY_AVOIDED;
+  /* Being over is the game's own refusal; which avoid rule the room broke is the dungeon's to say. */
+  if (game_status(game) != STATUS_PLAYING) {
+    return REASON_GAME_IS_OVER;
   }
 
   *next = game;

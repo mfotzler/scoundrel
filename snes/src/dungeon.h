@@ -31,14 +31,14 @@ typedef struct {
   /** Room cards engaged so far, in the order they were engaged. */
   Card engaged[ENGAGEMENTS_PER_ROOM];
   size_t engaged_length;
-  /** The player may not avoid two rooms in a row. */
+  /** The player may not avoid two rooms in a row, nor a room they already engaged a card of. */
   bool last_room_avoided;
 } Dungeon;
 
 /** Deals the room of 4 cards from the top of a shuffled deck. */
 void create_dungeon(Deck deck, Dungeon *out);
 
-/** The player may not avoid a room after avoiding one. */
+/** The player may not avoid a room after avoiding one, nor after engaging a card of it. */
 bool can_avoid_room(Dungeon dungeon);
 Reason dungeon_avoid(Dungeon dungeon, Dungeon *next);
 
