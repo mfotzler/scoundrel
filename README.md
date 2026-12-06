@@ -53,7 +53,7 @@ When entering a room, 4 cards are drawn from the top of the deck. The player has
 
 The 4 cards are put at the bottom of the deck. They must be dealt with later.
 
-The user may avoid as many times as they like. However, the user may NOT avoid two rooms in a row. If they avoid a room, they must complete the next one.
+The user may avoid as many times as they like. However, the user may NOT avoid two rooms in a row. If they avoid a room, they must complete the next one. Nor may they avoid a room once they have engaged any card of it: an engaged room must be completed.
 
 ### Completing the room
 

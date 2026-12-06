@@ -23,6 +23,7 @@ Progress tracker. Mark tasks `[x]` when done. Game logic lives in `src/game`, UI
 - [x] Deal a room of 4 cards from the top of the deck
 - [x] Avoid a room: move its 4 cards to the bottom of the deck
 - [x] Enforce no-two-consecutive-avoids (must complete the next room after avoiding one)
+- [x] No avoiding a room once a card of it is engaged (engaging commits the player to completing it)
 - [x] Complete a room: track 3 of 4 cards engaged, keep the 4th as the carried card
 - [x] Deal the next room: 3 new cards + the carried card
 - [x] Unit tests for dealing, avoiding, and completing rooms
