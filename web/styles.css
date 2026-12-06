@@ -15,7 +15,7 @@
   --radius: 14px;
 }
 
-/* Light mode: white background, black text, monochrome for e-ink readers. */
+/* Light mode: white background, black text, monochrome health — but weapon and potion suits keep their colours, darkened for white pages. */
 .light {
   color-scheme: light;
   --bg: #fff;
@@ -25,9 +25,22 @@
   --text: #000;
   --muted: #000;
   --accent: #000;
-  --weapon: #000;
-  --potion: #000;
+  --weapon: #8a5a00;
+  --potion: #177036;
   --monster: #000;
+}
+
+/* The health display stays monochrome in light mode, whatever the suit colours do. */
+.light .health-bar::after {
+  background: #000;
+}
+
+.light .health-value {
+  color: #000;
+}
+
+.light .chip--health {
+  color: #000;
 }
 
 * {
