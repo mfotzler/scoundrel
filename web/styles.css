@@ -15,7 +15,7 @@
   --radius: 14px;
 }
 
-/* Light mode: white background, black text, grayscale suit colors for e-ink readers. */
+/* Light mode: white background, black text, monochrome for e-ink readers. */
 .light {
   color-scheme: light;
   --bg: #fff;
@@ -23,10 +23,10 @@
   --panel-soft: #f0f0f0;
   --line: #ccc;
   --text: #000;
-  --muted: #666;
-  --accent: #333;
-  --weapon: #333;
-  --potion: #666;
+  --muted: #000;
+  --accent: #000;
+  --weapon: #000;
+  --potion: #000;
   --monster: #000;
 }
 
