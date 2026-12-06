@@ -194,7 +194,12 @@ const render = (): void => {
   dom.engaged.textContent = current.dungeon.engaged.map((card) => cardFace(card)).join('  ');
 
   dom.avoid.disabled = !canAvoidRoom(current);
-  dom.avoid.title = dom.avoid.disabled ? 'You may not avoid a room after avoiding one.' : '';
+  dom.avoid.title =
+    current.dungeon.engaged.length > 0
+      ? 'You engaged a card of this room: complete it.'
+      : current.dungeon.lastRoomAvoided
+        ? 'You may not avoid a room after avoiding one.'
+        : '';
 
   if (playing) {
     saveRun(storage, current, roomsCleared);
