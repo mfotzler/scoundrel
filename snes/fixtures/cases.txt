@@ -219,4 +219,22 @@ expect score 5
 expect avoided no
 expect potion-drunk no
 end
-checksum f90bb52908874eff
+case a room with an engaged card cannot be avoided
+deck 32 22 33 34 12 13 14
+engage 32 no-weapon
+avoid -> refused
+engage 22 no-weapon
+engage 33 no-weapon
+complete
+expect deck none
+expect room 12 13 14 34
+expect engaged none
+expect health 17
+expect weapon 00
+expect attached none
+expect status playing
+expect score 0
+expect avoided no
+expect potion-drunk no
+end
+checksum bafe995f4e1683de

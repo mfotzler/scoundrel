@@ -73,6 +73,16 @@ describe('avoidRoom', () => {
     );
   });
 
+  it('does not allow avoiding a room once one of its cards is engaged', () => {
+    const half = { engaged: [card('diamonds', 3)] };
+    expect(canAvoidRoom(fixture(half))).toBe(false);
+    expect(canAvoidRoom(fixture())).toBe(true);
+    expect(() => avoidRoom(fixture(half))).toThrow(InvalidAction);
+    expect(() => avoidRoom(fixture(half))).toThrow(
+      'You may not avoid a room after engaging one of its cards.',
+    );
+  });
+
   it('engages nothing in the new room', () => {
     expect(avoidRoom(fixture()).engaged).toEqual([]);
   });

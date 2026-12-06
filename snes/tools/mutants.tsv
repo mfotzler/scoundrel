@@ -34,7 +34,9 @@ the refill lands on top of the deck	s/out->cards\[deck.length + index\] = cards\
 the refill forgets the cards it took	s/out->length = deck.length + count;/out->length = count;/	src/deck.c
 the refill keeps the cards it was given	s/\*out = deck;//	src/deck.c
 the avoid rule is inverted	s/volatile bool avoided = dungeon.last_room_avoided;/volatile bool avoided = !dungeon.last_room_avoided;/	src/dungeon.c
-the second avoid is accepted	s/return REASON_ROOM_ALREADY_AVOIDED;/return REASON_OK;/	src/dungeon.c
+a room with engaged cards can still avoid	s/volatile bool engaged = dungeon.engaged_length != 0;/volatile bool engaged = false;/	src/dungeon.c
+the avoid rule drops the engagement check	s/return !avoided && !engaged;/return !avoided;/	src/dungeon.c
+the second avoid is accepted	s/REASON_ROOM_ALREADY_AVOIDED;/REASON_OK;/	src/dungeon.c
 the room card outside the room is engaged	s/return REASON_CANNOT_ENGAGE_CARD;/return REASON_OK;/	src/dungeon.c
 the room is completed too early	s/return REASON_CANNOT_COMPLETE_ROOM;/return REASON_OK;/	src/dungeon.c
 the fourth engagement is allowed	s/dungeon.engaged_length >= ENGAGEMENTS_PER_ROOM/dungeon.engaged_length > ENGAGEMENTS_PER_ROOM/	src/dungeon.c
@@ -68,7 +70,7 @@ a deck that can still deal is won	s/      !deck_can_draw(game.dungeon.deck, CARD
 the deck must deal a whole room	s/!deck_can_draw(game.dungeon.deck, CARDS_DEALT_PER_ROOM)/!deck_can_draw(game.dungeon.deck, ROOM_SIZE)/	src/game.c
 a dead player can still avoid	s/volatile bool playing = game_status(game) == STATUS_PLAYING;/volatile bool playing = true;/	src/game.c
 the dungeon rule for avoiding is ignored	s/return playing && can_avoid_room(game.dungeon);/return playing;/	src/game.c
-the reasons for avoiding are swapped	s/REASON_GAME_IS_OVER : REASON_ROOM_ALREADY_AVOIDED;/REASON_ROOM_ALREADY_AVOIDED : REASON_GAME_IS_OVER;/	src/game.c
+the reasons for avoiding are swapped	s/REASON_ROOM_ALREADY_ENGAGED : REASON_ROOM_ALREADY_AVOIDED;/REASON_ROOM_ALREADY_AVOIDED : REASON_ROOM_ALREADY_ENGAGED;/	src/dungeon.c
 a room taken out of play leaves the potion drunk	s/next->potion_drunk = false;/next->potion_drunk = true;/	src/game.c
 a dead player is asked to engage a card	s/    return REASON_GAME_IS_OVER;/    return REASON_OK;/	src/game.c
 every card of the room can be engaged	s/  if (!can_engage_card(game.dungeon, card)) {/  if (can_engage_card(game.dungeon, card)) {/	src/game.c

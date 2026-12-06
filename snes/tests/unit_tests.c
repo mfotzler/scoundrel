@@ -501,6 +501,12 @@ static void test_avoiding_a_room(void) {
   /* And the player may not avoid twice in a row. */
   CHECK(!can_avoid_room(next));
   CHECK_EQ(dungeon_avoid(next, &next), REASON_ROOM_ALREADY_AVOIDED);
+
+  /* And the room they already engaged a card of is no longer theirs to avoid. */
+  Dungeon half;
+  CHECK_EQ(dungeon_engage(dungeon, room[0], &half), REASON_OK);
+  CHECK(!can_avoid_room(half));
+  CHECK_EQ(dungeon_avoid(half, &half), REASON_ROOM_ALREADY_ENGAGED);
 }
 
 static void test_engaging_a_room_card(void) {
@@ -910,6 +916,12 @@ static void test_avoiding_the_room_in_the_game(void) {
   Game next;
   CHECK(!game_can_avoid_room(avoided));
   CHECK_EQ(game_avoid_room(avoided, &next), REASON_ROOM_ALREADY_AVOIDED);
+
+  /* And a room with a card engaged has to be completed, not avoided. */
+  Game engaged_one;
+  CHECK_EQ(game_engage_card(game, room[0], false, &engaged_one), REASON_OK);
+  CHECK(!game_can_avoid_room(engaged_one));
+  CHECK_EQ(game_avoid_room(engaged_one, &next), REASON_ROOM_ALREADY_ENGAGED);
 
   /* And the next room starts with a free potion. */
   Game drunk = scenario_with_potion_drunk(true);

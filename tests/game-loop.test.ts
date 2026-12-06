@@ -195,6 +195,12 @@ describe('avoiding the room', () => {
     expect(() => avoidRoom(avoidRoom(game()))).toThrow(InvalidAction);
   });
 
+  it('does not allow avoiding a room once one of its cards is engaged', () => {
+    const engaged = engageCard(game(), card('hearts', 2), noWeapon);
+    expect(canAvoidRoom(engaged)).toBe(false);
+    expect(() => avoidRoom(engaged)).toThrow('Cannot avoid the room.');
+  });
+
   it('starts the next room with a fresh potion', () => {
     expect(avoidRoom(game({ potionDrunk: true })).potionDrunk).toBe(false);
   });
