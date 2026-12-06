@@ -80,6 +80,49 @@ describe('the save', () => {
     expect(readSavedRun(storage)).toBeUndefined();
   });
 
+  it('shrugs at a save with a dungeon that is no shape', () => {
+    const storage = makeStorage();
+    // deck is null, room is null, health is a string — all fail isDungeon/isPlayer
+    storage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        game: {
+          dungeon: { deck: null, room: null, engaged: [], lastRoomAvoided: false },
+          player: { health: 'x', weapon: undefined },
+          potionDrunk: true,
+        },
+        roomsCleared: 3,
+      }),
+    );
+    expect(readSavedRun(storage)).toBeUndefined();
+    // room is not an array, health is a number — isDungeon fails on room
+    storage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        game: {
+          dungeon: { deck: [], room: 'nope', engaged: [], lastRoomAvoided: false },
+          player: { health: 20, weapon: undefined },
+          potionDrunk: false,
+        },
+        roomsCleared: 5,
+      }),
+    );
+    expect(readSavedRun(storage)).toBeUndefined();
+    // weapon.card is not an object, weapon.attached is not an array — isWeapon fails
+    storage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        game: {
+          dungeon: { deck: [], room: [], engaged: [], lastRoomAvoided: false },
+          player: { health: 20, weapon: { card: 'nope', attached: 'nope' } },
+          potionDrunk: false,
+        },
+        roomsCleared: 2,
+      }),
+    );
+    expect(readSavedRun(storage)).toBeUndefined();
+  });
+
   it('drops the save for good', () => {
     const storage = makeStorage();
     saveRun(storage, playingGame, 1);
