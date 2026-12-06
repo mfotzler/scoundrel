@@ -79,12 +79,45 @@ body {
   text-transform: uppercase;
   font-size: 0.9rem;
   color: var(--weapon);
-  margin-inline-end: auto;
 }
 
 /* The header chrome stays dark even in light mode, so the brand stays white there. */
 .light .brand {
   color: #fff;
+}
+
+/* Theme toggle: beside the brand, showing the icon of the mode the tap switches to. */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 5px;
+  color: #fff;
+  background: transparent;
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: 10px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.theme-toggle:active {
+  transform: scale(0.93);
+}
+
+/* The dark theme shows the sun; the light theme shows the moon. */
+.icon-moon {
+  display: none;
+}
+
+.light .icon-sun {
+  display: none;
+}
+
+.light .icon-moon {
+  display: block;
 }
 
 /* Health display: bigger and graphical, with a fill bar alongside the numeric value. */
@@ -95,6 +128,7 @@ body {
   flex: 1;
   min-width: 140px;
   max-width: 220px;
+  margin-left: auto;
   padding: 6px 10px;
   border-radius: 10px;
   background: var(--panel-soft);

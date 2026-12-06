@@ -330,7 +330,7 @@ const boot = (): void => {
   // Apply the stored theme (dark or light) to the document body.
   const theme = readTheme(storage);
   applyTheme(theme, document.body);
-  dom.themeToggle.textContent = themeLabel(theme);
+  dom.themeToggle.setAttribute('aria-label', themeLabel(theme));
   renderLeaderboard();
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -348,10 +348,10 @@ const boot = (): void => {
   render();
 };
 
-// Theme toggle: flips the theme and updates the button label.
+// Theme toggle: flips the theme and updates the accessible name.
 dom.themeToggle.addEventListener('click', () => {
   const next = toggleTheme(storage, document.body);
-  dom.themeToggle.textContent = themeLabel(next);
+  dom.themeToggle.setAttribute('aria-label', themeLabel(next));
 });
 
 boot();

@@ -37,7 +37,7 @@ export function toggleTheme(storage: Storage, body: HTMLElement): Theme {
   return next;
 }
 
-/** Updates the button label to reflect the current theme. */
+/** The toggle's accessible name: the mode the tap switches to, for non-sighted players. */
 export function themeLabel(theme: Theme): string {
-  return theme === 'light' ? 'Dark mode' : 'Light mode';
+  return theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode';
 }
