@@ -33,6 +33,7 @@ import {
   type LeaderboardEntry,
 } from './leaderboard.js';
 import { dropSavedRun, readSavedRun, saveRun } from './save.js';
+import { applyTheme, readTheme, toggleTheme, themeLabel } from './theme.js';
 
 /** The seed the shuffle is dealt with stays under 32 bits, the size of its generator. */
 const RANDOM_SEED_LIMIT = 2 ** 31;
@@ -52,6 +53,7 @@ const require = (id: string): HTMLElement => {
 
 const dom = {
   health: require('health'),
+  healthBar: require('health-bar') as HTMLDivElement,
   weapon: require('weapon'),
   potion: require('potion'),
   rooms: require('rooms'),
@@ -61,6 +63,7 @@ const dom = {
   engaged: require('engaged'),
   avoid: require('avoid') as HTMLButtonElement,
   log: require('log'),
+  themeToggle: require('theme-toggle') as HTMLButtonElement,
   leaderboardList: require('leaderboard-list'),
   newGame: require('new-game') as HTMLButtonElement,
   rules: require('rules') as HTMLButtonElement,
@@ -173,6 +176,9 @@ const render = (): void => {
     return;
   }
   const playing = gameStatus(current) === 'playing';
+  // Graphical health bar: fill width based on health relative to max health.
+  const healthPercent = (current.player.health / MAX_HEALTH) * 100;
+  dom.healthBar.style.setProperty('--fill', String(healthPercent) + '%');
   dom.health.textContent = `♥ ${current.player.health}/${MAX_HEALTH}`;
   dom.weapon.textContent = weaponStatus(current.player.weapon);
   dom.potion.textContent = current.potionDrunk ? '♥ potion used' : '♥ potion free';
@@ -321,6 +327,10 @@ dom.overScores.addEventListener('click', openLeaderboardDialog);
 dom.overBack.addEventListener('click', () => dom.over.close());
 
 const boot = (): void => {
+  // Apply the stored theme (dark or light) to the document body.
+  const theme = readTheme(storage);
+  applyTheme(theme, document.body);
+  dom.themeToggle.textContent = themeLabel(theme);
   renderLeaderboard();
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -337,5 +347,11 @@ const boot = (): void => {
   say(['The dungeon picks up where you left it.']);
   render();
 };
+
+// Theme toggle: flips the theme and updates the button label.
+dom.themeToggle.addEventListener('click', () => {
+  const next = toggleTheme(storage, document.body);
+  dom.themeToggle.textContent = themeLabel(next);
+});
 
 boot();

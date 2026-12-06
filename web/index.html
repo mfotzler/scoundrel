@@ -48,8 +48,11 @@
     </svg>
     <header class="status" aria-label="Game status">
       <span class="brand">Scoundrel</span>
+      <div class="health-display" id="health-display">
+        <div class="health-bar" id="health-bar"></div>
+        <span class="health-value" id="health">♥ 20/20</span>
+      </div>
       <div class="chips">
-        <span class="chip chip--health" id="health">♥ 20/20</span>
         <span class="chip" id="weapon">no weapon</span>
         <span class="chip" id="potion">♥ potion free</span>
         <span class="chip" id="rooms">rooms 0</span>
@@ -68,6 +71,7 @@
     </main>
 
     <nav class="menu" aria-label="Menu">
+      <button type="button" id="theme-toggle" class="big">Light mode</button>
       <button type="button" id="new-game" class="big primary">New game</button>
       <button type="button" id="rules" class="big">Rules</button>
       <button type="button" id="scores" class="big">Leaderboard</button>

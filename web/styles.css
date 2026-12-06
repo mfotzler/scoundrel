@@ -1,4 +1,4 @@
-/* Scoundrel web UI: mobile-first dark theme for phones. */
+/* Scoundrel web UI: mobile-first dark theme for phones, with a light mode for e-ink readers. */
 
 :root {
   color-scheme: dark;
@@ -13,6 +13,21 @@
   --potion: #43b76f;
   --monster: #e25555;
   --radius: 14px;
+}
+
+/* Light mode: white background, black text, grayscale suit colors for e-ink readers. */
+.light {
+  color-scheme: light;
+  --bg: #fff;
+  --panel: #e5e5e5;
+  --panel-soft: #f0f0f0;
+  --line: #ccc;
+  --text: #000;
+  --muted: #666;
+  --accent: #333;
+  --weapon: #333;
+  --potion: #666;
+  --monster: #000;
 }
 
 * {
@@ -65,6 +80,47 @@ body {
   font-size: 0.9rem;
   color: var(--weapon);
   margin-inline-end: auto;
+}
+
+/* Health display: bigger and graphical, with a fill bar alongside the numeric value. */
+.health-display {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: auto;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+}
+
+.health-bar {
+  flex: 1;
+  min-width: 120px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--panel);
+  overflow: hidden;
+  position: relative;
+}
+
+.health-bar::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: var(--fill, 100%);
+  background: var(--potion);
+  border-radius: 6px;
+  transition: width 0.3s ease;
+}
+
+.health-value {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--potion);
+  white-space: nowrap;
 }
 
 .chips {
