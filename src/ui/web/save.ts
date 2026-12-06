@@ -5,7 +5,7 @@
  * leaderboard's to hold. No server again: storage is the backend.
  */
 
-import { gameStatus, type Game } from '../../game/index.js';
+import { gameStatus, type Game, type Player, type Dungeon, type Weapon } from '../../game/index.js';
 import { type KeyValueStorage } from './leaderboard.js';
 
 /** The slice of localStorage the save uses, versioned like the leaderboard's. */
@@ -17,13 +17,33 @@ export interface GameSave {
   readonly roomsCleared: number;
 }
 
+const isDungeon = (value: unknown): value is Dungeon =>
+  typeof value === 'object' &&
+  value !== null &&
+  Array.isArray((value as Dungeon).deck) &&
+  Array.isArray((value as Dungeon).room) &&
+  Array.isArray((value as Dungeon).engaged) &&
+  typeof (value as Dungeon).lastRoomAvoided === 'boolean';
+
+const isWeapon = (value: unknown): boolean =>
+  value === undefined ||
+  (typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Weapon).card === 'object' &&
+    Array.isArray((value as Weapon).attached));
+
+const isPlayer = (value: unknown): value is Player =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as Player).health === 'number' &&
+  isWeapon((value as Player).weapon);
+
 const isGame = (value: unknown): value is Game =>
   typeof value === 'object' &&
   value !== null &&
-  'dungeon' in value &&
-  'player' in value &&
-  'potionDrunk' in value &&
-  typeof value.potionDrunk === 'boolean';
+  isDungeon((value as Game).dungeon) &&
+  isPlayer((value as Game).player) &&
+  typeof (value as Game).potionDrunk === 'boolean';
 
 const isSave = (value: unknown): value is GameSave =>
   typeof value === 'object' &&
