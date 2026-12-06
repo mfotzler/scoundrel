@@ -218,7 +218,7 @@ main {
   justify-content: flex-end;
   overflow: hidden;
   gap: 2px;
-  padding: 2px 4px;
+  padding: 2px 4px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: linear-gradient(160deg, var(--panel-soft), var(--panel));
@@ -278,11 +278,12 @@ main {
   color: var(--monster);
 }
 
-/* Card art: the picture is the card — sized by its number against the card's own width, so a big potion fills the potion. */
+/* Card art: the picture is the card — sized by its number against the card's own width, so a big potion fills the potion. Auto margins centre it in the space above the text; when the art outgrows that space the margins collapse and it clips at the top. */
 .card-art {
   width: calc(28% + var(--power, 6) * 4%);
   height: auto;
   aspect-ratio: 1;
+  margin-block: auto;
   fill: currentColor;
   filter: drop-shadow(0 0 calc(var(--power, 6) * 0.55px) currentColor);
 }
