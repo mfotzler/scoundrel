@@ -139,6 +139,7 @@ body {
   flex: 1;
   min-width: 120px;
   height: 24px;
+  border: 1px solid var(--text);
   border-radius: 6px;
   background: var(--panel);
   overflow: hidden;
@@ -214,7 +215,8 @@ main {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+  overflow: hidden;
   gap: 2px;
   padding: 2px 4px;
   border: 1px solid var(--line);
@@ -241,12 +243,12 @@ main {
 }
 
 .card-effect {
-  font-size: 0.62rem;
+  font-size: 0.78rem;
   letter-spacing: 0.02em;
 }
 
 .card-kind {
-  font-size: 0.6rem;
+  font-size: 0.74rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--muted);
@@ -484,7 +486,7 @@ dialog h2 {
 
   .card-effect,
   .card-kind {
-    font-size: 0.55rem;
+    font-size: 0.68rem;
   }
 }
 
