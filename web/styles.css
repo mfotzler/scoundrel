@@ -82,6 +82,11 @@ body {
   margin-inline-end: auto;
 }
 
+/* The header chrome stays dark even in light mode, so the brand stays white there. */
+.light .brand {
+  color: #fff;
+}
+
 /* Health display: bigger and graphical, with a fill bar alongside the numeric value. */
 .health-display {
   display: flex;
