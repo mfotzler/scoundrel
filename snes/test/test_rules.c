@@ -313,6 +313,42 @@ static void test_the_index_is_uniform(void) {
     CHECK((double)(high - low) < 0.15 * mean);
 }
 
+/* The register's taps (13, 17, 5) are the algorithm's identity, and the deck a seed deals is what a
+   seed means. Both are pinned by value here, not by a band, because this engine is two cartridges:
+   the same seed has to deal the same deck on the SNES and on the Game Boy, and every fixture, suite
+   and ROM manifest on both ports is written against that deck. A tap moved by one bit leaves a
+   register that passes every statistical test in this file - it is still a fine PRNG - and deals a
+   different game. That is the hole these numbers close. */
+static void test_the_register_is_the_one_both_ports_share(void) {
+    static const uint32_t FROM_ONE[] = { 0x00042021u, 0x04080601u, 0x9dcca8c5u, 0x1255994fu };
+    static const uint32_t FROM_12345[] = { 0xc6e5747au, 0x652a09afu, 0xa7e08fa0u, 0x748e41eau };
+    size_t draw;
+    uint32_t rng = 1u;
+    for (draw = 0; draw < sizeof(FROM_ONE) / sizeof(FROM_ONE[0]); draw++) {
+        CHECK_EQ(rng_next(&rng), FROM_ONE[draw]);
+    }
+    rng = 12345u;
+    for (draw = 0; draw < sizeof(FROM_12345) / sizeof(FROM_12345[0]); draw++) {
+        CHECK_EQ(rng_next(&rng), FROM_12345[draw]);
+    }
+}
+
+static void test_a_seed_deals_the_deck_both_ports_deal(void) {
+    /* seed 12345, in the rules' own byte for a card: the room it opens, and the deck behind it. */
+    static const uint8_t ROOM[] = { 0x81u, 0x43u, 0x04u, 0x83u };
+    static const uint8_t DECK[] = { 0x44u, 0xc8u, 0x84u, 0x82u, 0xc9u, 0x80u, 0x86u, 0xcbu };
+    game_state_t game;
+    size_t index;
+    create_game(&game, 12345u);
+    for (index = 0; index < ROOM_SIZE; index++) {
+        CHECK_EQ(game.room[index], ROOM[index]);
+    }
+    for (index = 0; index < sizeof(DECK) / sizeof(DECK[0]); index++) {
+        CHECK_EQ(game.deck[index], DECK[index]);
+    }
+    CHECK_EQ(game.deck_length, DECK_SIZE - ROOM_SIZE);
+}
+
 static void shuffle_with_seed(uint8_t *cards, uint32_t seed) {
     build_deck(cards);
     shuffle_deck(cards, DECK_SIZE, &seed);
@@ -1259,6 +1295,8 @@ int main(void) {
     test_the_index_is_uniform();
     test_the_shuffle_is_a_permutation();
     test_the_shuffle_is_deterministic();
+    test_the_register_is_the_one_both_ports_share();
+    test_a_seed_deals_the_deck_both_ports_deal();
     test_the_shuffle_can_leave_a_card_where_it_started();
     test_the_shuffle_leaves_no_favourite_seat();
     test_the_deck_draws_from_the_top();

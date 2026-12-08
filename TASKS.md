@@ -90,7 +90,7 @@ Progress tracker. Mark tasks `[x]` when done. Game logic lives in `src/game`, UI
       worn-out weapon is used
 - [x] Shared scenarios: `snes/fixtures/cases.txt` drives `tests/snes-fixtures.test.ts` and
       `snes/test/fixtures.c`, checksum-pinned, and both are green
-- [x] Host gates: `make -C snes/test test` — rules 153 559 checks, UI 65 112 on a mocked SDK, scenarios 878
+- [x] Host gates: `make -C snes/test test` — rules 153 580 checks, UI 65 112 on a mocked SDK, scenarios 878
 - [x] Mutation gate: `tools/mutants.tsv` states 159 wrong rules, `tools/mutate.sh` runs them through the
       host tests — 159 killed, 0 survived, source tree byte-identical; per-layer coverage recorded
 - [x] Emulator CI: `./snes/tools/snes.sh luna` — 5 manifests on the real ROM (WRAM by symbol, OAM, PPU,
@@ -104,3 +104,36 @@ Progress tracker. Mark tasks `[x]` when done. Game logic lives in `src/game`, UI
 - [x] Winning scores the remaining hit points alone: monsters left in the deck are forgiven
 - [x] Only a loss pays for the monsters remaining in the dungeon deck
 - [x] Unit, fixture, and UI tests for both scoring paths
+
+## Phase 11 — Game Boy port (see `GAMEBOY_TASKS.md`)
+
+- [x] `gb/src/game` is a **byte-identical copy** of `snes/src/game`, asserted by
+      `make -C gb/test sync-test` (`gb/tools/engine_sync.mjs`, per-file hashes): one rules module,
+      two cartridges, no fork
+- [x] DMG only: 32 KB `.gb`, no MBC, no battery, no CGB colour — cards and text as background tiles
+      from a generated 256-tile pool, the cursor as the only sprite user
+- [x] Art pipeline: `tools/make_art.py` draws every tile (96 glyphs, 4 suits, ranks, card frame,
+      weapon/potion icons, dungeon wall), `tools/check_art.py` gates the bytes, the sprite-reachable
+      tile range, and that every string literal in `gb/src` is drawable — `ART OK`
+- [x] The work-RAM contract stated once, `src/ui/gb/gb_layout.h`: `shadow_oam` `$C100`, the staged
+      map `$C200`, the state `$C700`, with compile-time asserts. This is where the port's one real
+      bug lived (the state pinned under the tile map) and what catches it now
+- [x] Host gates: `make -C gb/test test` — rules 153 580 checks, screens 481 on a mocked Game Boy
+      runtime (`test/mock/`), scenarios 878, engine sync 8 files
+- [x] Mutation gate: the SNES port's 159 wrong rules, applied to this engine copy through
+      `gb/tools/mutate.mjs` — **159 killed, 0 survived**, source tree byte-identical
+- [x] The suite's two blind spots closed on both ports: the register's exact first values, and the
+      deck a named seed deals. That is what makes "the same seed deals the same deck on both
+      cartridges" a tested fact
+- [x] `scoundrel.gb` (32 768 bytes) builds from the manifest in `gb/tools/gb_rom.mjs` on romdev's
+      WASM SDCC; `gb/tools/gb.sh rom` prints the recipe and the checks
+- [x] Emulator gate: `frame({op:'verify'})` true at the title, the room and after play; a scripted
+      playthrough read out of `$C700` (START deals health 20 / room 4 / deck 40; a monster costs its
+      rank; health 0 sets `GAME_LOST`); the DMA register reads `$C1`; 480 frames of mixed input stay
+      verified; 900 frames pass `frame({op:'flash'})` with its control failing as it must
+- [x] `gb/tools/gb.sh` — `test`, `gate`, `art`, `seed-probe`, `mutation`, `rom`, `clean`, with the
+      container fallback for a host with no `cc`
+- [ ] A symbol table for the ROM: the WASM build emits none, so the emulator reads the state by the
+      layout's offsets and the size recorded is the whole cart's. The SNES port's `sym2luna.py`
+      discipline is the model for closing this
+- [ ] CGB colour, battery save, music, MBC: recorded as deliberate omissions in `gb/README.md`

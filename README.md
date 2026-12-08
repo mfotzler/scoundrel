@@ -4,7 +4,7 @@ This is an implementation of the single player card game, Scoundrel.
 
 # Tech
 
-This is a typescript project using nvm and node 26. The user interface is separate from the game logic. There are two user interfaces in TypeScript: a command line terminal one and a web frontend that plays on a phone. There is also a Super Nintendo port, in C, in `snes/`.
+This is a typescript project using nvm and node 26. The user interface is separate from the game logic. There are two user interfaces in TypeScript: a command line terminal one and a web frontend that plays on a phone. There are also two cartridge ports, in C: a Super Nintendo one in `snes/`, and a Game Boy one in `gb/`.
 
 Unit tests and mutation tests are a must. We want good code quality.
 
@@ -15,6 +15,8 @@ Unit tests and mutation tests are a must. We want good code quality.
 - `src/ui/web` — the web frontend: drives `src/game` in the browser and keeps finished runs in a localStorage leaderboard. No game rules of its own. The app shell it renders into lives in `web/`.
 - `snes/src/game` — the same rules in pure C, for a cartridge: no hardware includes, no allocation, integers only. Tested twice over on the host, and against the shared scenarios the TypeScript reads (`snes/fixtures/cases.txt`).
 - `snes/src/ui/snes` — the cartridge UI on PVSnesLib: sprites, the text console, the pad. No game rules of its own.
+- `gb/src/game` — the same C rules again, a **byte-identical copy** of `snes/src/game`, compiled for the Game Boy's sm83. A test diffs the two trees, so the two cartridges cannot drift into two rulebooks.
+- `gb/src/ui/gb` — the cartridge UI on the Game Boy's tile map: 20×18 tiles, the card faces and glyphs as background tiles, the cursor as sprites, the `JOYP` pad. No game rules of its own.
 
 ## Scripts
 
@@ -118,27 +120,41 @@ The game is lost if the user reaches 0 or less hit points.
 
 The user receives negative score for the sum of all monsters remaining in the dungeon deck when they lose. In the winning case, the user receives positive score for their remaining hit points, and the monsters left in the deck are forgiven.
 
-# Super Nintendo Port
+# Cartridge Ports
+
+The rules exist twice in C — `snes/src/game` and `gb/src/game`, a byte-identical copy — beside the
+TypeScript original, so they are tested as one thing. `snes/fixtures/cases.txt` is a set of scenarios
+all three implementations read, and the checksum at the end of the file proves the runners read the
+same bytes. That file is the oracle: when a rule changes, it changes first, regenerated from the
+TypeScript by `node snes/tools/gen_fixtures.mjs`.
+
+## Super Nintendo
 
 `snes/` is the same game on a cartridge: the rules rebuilt in pure C, the cards drawn as sprites, and
 the dungeon wall painted into the text layer. `snes/README.md` is that port's own document — the
 toolchain research, the frame budget, the art pipeline, and everything the emulator measured.
 
-The rules exist twice, in TypeScript and in C, so they are tested as one thing. `snes/fixtures/cases.txt`
-is a set of scenarios both implementations read, and the checksum at the end of the file proves the
-two runners read the same bytes. That file is the oracle: when a rule changes, it changes first,
-regenerated from the TypeScript by `node snes/tools/gen_fixtures.mjs`.
-
 The gates, beside the npm ones:
 
 - `npm run check` — typecheck, lint, format check and tests, the shared scenarios included
-- `make -C snes/test test` — the rules unit tested (153 559 checks), the cartridge UI against a mocked SDK (65 112), the shared scenarios (878)
+- `make -C snes/test test` — the rules unit tested (153 580 checks), the cartridge UI against a mocked SDK (65 112), the shared scenarios (878)
 - `./snes/tools/snes.sh mutation` — 159 wrong rules stated one at a time in the C source, every one caught by those tests
 - `./snes/tools/snes.sh rom` — build `snes/scoundrel.sfc` (pinned PVSnesLib 4.8.0 in a container: `RUNTIME=podman|docker`)
 - `./snes/tools/snes.sh luna` — play the ROM as CI: 5 manifests assert WRAM by symbol, the sprite layer, the PPU, the DMA discipline, and checkpoints inside the engine's own routines
 
-A rule change is finished when both sides are green: `npm test`, `make -C snes/test test`, and the
-mutation gate still killing every mutant.
+## Game Boy
+
+`gb/` is the same game on a Game Boy: 32 KB, DMG only, the cards and text as background tiles from a
+generated 256-tile pool, the cursor as sprites. `gb/README.md` is that port's document — the work-RAM
+layout, the frame budget, the build manifest, and the platform's traps as they were met.
+
+- `make -C gb/test test` — the rules unit tested (153 580 checks), the screens against a mocked Game Boy runtime (481), the shared scenarios (878), and the two-port engine sync (8 files, byte for byte)
+- `./gb/tools/gb.sh mutation` — the same 159 wrong rules, applied to this engine copy: **159 killed**
+- `./gb/tools/gb.sh art` — regenerate the tile pool, then check it (a tile index that points at the wrong bitmap is silent on this platform)
+- `./gb/tools/gb.sh rom` — the romdev build manifest `scoundrel.gb` is made from, and the eight checks the ROM is held to on the emulator
+
+A rule change is finished when both sides are green: `npm test`, `make -C snes/test test`,
+`make -C gb/test test`, and the mutation gate — on both engine copies — still killing every mutant.
 
 # Web UI
 

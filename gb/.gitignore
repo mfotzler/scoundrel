@@ -1,0 +1,18 @@
+# Build outputs
+*.gb
+*.o
+*.rel
+*.ihx
+*.lst
+*.map
+*.sym
+*.dbg
+
+# Editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# python caches from the art tools
+__pycache__/

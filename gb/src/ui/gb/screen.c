@@ -1,0 +1,759 @@
+/* screen.c - the Game Boy screens: draw what the state says, keep no rule of your own.
+
+   The whole screen is 20x18 tiles of 8x8 pixels. A card is 5x5 tiles - rank in two glyph cells,
+   a suit silhouette in one, a frame around them - and four of them fill the width exactly, so
+   there is no camera, no scroll and no packing to solve. The cursor is four sprites, one at each
+   corner of the pointed card: DMG allows 40 sprites and 10 per scanline, and this spends 4.
+
+   Monochrome is the constraint, answered with shape and text rather than shading: the four suits
+   are four distinct silhouettes (assets/art.h), and every card also spells its rank, which is
+   how the 10 of spades survives 8 pixels wide.
+
+   No rule lives here. Health, the room, the deck, the weapon and the engagement list are read
+   out of the state, and the HUD's "NEED <5" is the weapon's wear limit stated as a number the
+   engine already implies - the screens never decide what a player may do. Text is built by hand
+   (the sb_* builder) instead of sprintf: stdio is about 2 KB of a 32 KB cart for nothing, and a
+   bounded builder is what the width measurement below can trust.
+*/
+
+#include "src/ui/gb/gb_layout.h"
+#include "src/ui/gb/screen.h"
+
+#include "assets/art.h"
+#include "src/game/cards.h"
+#include "src/game/deck.h"
+#include "src/ui/gb/gb_shim.h"
+
+#define MAP_SIZE (GB_MAP_COLS * GB_MAP_ROWS)
+#define OAM_SIZE 160u
+#define MESSAGE_SIZE 48u
+#define LINE_SIZE 24u
+#define SNAP_SIZE 21u
+#define TILES_PER_TRANSFER 256u
+
+/* A vblank is ~4 560 cycles, and a byte of tile map costs about 8 of them once the call overhead
+   is counted. 8 rows (160 bytes) is a quarter of the window, which leaves the PPU's own work
+   room: the frame that paints a new screen finishes its map over three frames, and no write is
+   ever issued while the PPU is fetching, when a write to VRAM is simply dropped. That dropping
+   is the failure this bounds against - a screen with a few characters missing and nothing in the
+   code to say why. */
+#define ROWS_PER_FLUSH 8u
+
+/* The BG's tile map: 32x32 entries, of which the visible corner is 20x18. Only rows 0..17 of
+ * columns 0..19 are ever uploaded, so the unused entries cost RAM and no bandwidth. */
+/* The staged map, pinned: gb_layout.h owns the WRAM contract, and an array this big left to
+   the linker is what lands on the state. */
+GB_AT(MAP_RAM) static uint8_t map[MAP_SIZE];
+static uint8_t staged_oam[OAM_SIZE];
+static char message[MESSAGE_SIZE];
+static char line_buf[LINE_SIZE];
+
+static screen_t g_screen = SCREEN_TITLE;
+static uint8_t g_result;
+static uint8_t cursor;
+static uint8_t weapon_mode;
+static uint16_t shown_seed;
+static uint8_t map_dirty;
+
+/* what a frame cost, and the widest line the screens ever drew - the suite asserts on these */
+static uint16_t map_bytes;
+static uint16_t oam_flushes;
+static uint16_t tile_bytes;
+static uint8_t widest_line;     /* the widest line the screens drew, in columns */
+static uint8_t line_overflow;   /* lines that asked for more columns than the screen has */
+
+/* a snapshot of every field the screens show: if none of them moved, the frame paints nothing */
+static uint8_t row_dirty[GB_ROWS];       /* which visible rows the last paint touched */
+static uint8_t snapshot[SNAP_SIZE];
+static char snap_message[MESSAGE_SIZE];
+static uint8_t have_snapshot;
+
+/* ── the staged map ────────────────────────────────────────────────────────────────── */
+
+static void put(uint8_t x, uint8_t y, uint8_t tile)
+{
+    if (x < GB_MAP_COLS && y < GB_MAP_ROWS) {
+        map[(uint16_t)y * GB_MAP_COLS + x] = tile;
+        if (y < GB_ROWS) {
+            row_dirty[y] = 1; /* only the visible corner is ever uploaded */
+        }
+    }
+}
+
+static void clear_rows_dirty(void)
+{
+    uint8_t row;
+    for (row = 0; row < GB_ROWS; row++) {
+        row_dirty[row] = 0;
+    }
+}
+
+static void fill_all(uint8_t tile)
+{
+    uint16_t i;
+    for (i = 0; i < MAP_SIZE; i++) {
+        map[i] = tile;
+    }
+    /* Every visible row changed, so every visible row goes up: fill_all writes the map directly,
+       bypassing put(), and a row that is painted but not marked dirty is a row the player never
+       sees. */
+    for (i = 0; i < GB_ROWS; i++) {
+        row_dirty[i] = 1;
+    }
+}
+
+static void fill_rect(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint8_t tile)
+{
+    uint8_t row, col;
+    for (row = 0; row < h; row++) {
+        for (col = 0; col < w; col++) {
+            put((uint8_t)(x + col), (uint8_t)(y + row), tile);
+        }
+    }
+}
+
+static uint8_t str_len(const char *s)
+{
+    uint8_t n = 0;
+    while (s[n] != 0 && n < 255u) {
+        n++;
+    }
+    return n;
+}
+
+static void copy_text(char *dst, uint8_t cap, const char *src)
+{
+    uint8_t i = 0;
+    while (i + 1u < cap && src[i] != 0) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = 0;
+}
+
+/* Text on a row, clipped to the screen's 20 columns, recording the widest line ever asked for:
+ * the layout's promise is that no line is wider than the screen, and this measures it, the way
+ * the SNES suite measures its 32 column screen. */
+static void draw_line(uint8_t y, const char *s, uint8_t x0)
+{
+    uint8_t n = str_len(s);
+    uint8_t i;
+    for (i = 0; i < n && (uint8_t)(x0 + i) < GB_COLS; i++) {
+        put((uint8_t)(x0 + i), y, GLYPH(s[i]));
+    }
+    if (n > widest_line) {
+        widest_line = n;
+    }
+}
+
+static void draw_left(uint8_t y, const char *s) { draw_line(y, s, 0u); }
+
+static void draw_right(uint8_t y, const char *s)
+{
+    uint8_t n = str_len(s);
+    draw_line(y, s, n < GB_COLS ? (uint8_t)(GB_COLS - n) : 0u);
+}
+
+static void draw_center(uint8_t y, const char *s)
+{
+    uint8_t n = str_len(s);
+    draw_line(y, s, n < GB_COLS ? (uint8_t)((GB_COLS - n) / 2u) : 0u);
+}
+
+/* ── text building, without stdio ──────────────────────────────────────────────────── */
+
+typedef struct {
+    char *buf;
+    uint8_t cap;
+    uint8_t len;
+} sb_t;
+
+static void sb_init(sb_t *sb, char *buf, uint8_t cap)
+{
+    sb->buf = buf;
+    sb->cap = cap;
+    sb->len = 0;
+    if (cap) {
+        buf[0] = 0;
+    }
+}
+
+static void sb_ch(sb_t *sb, char c)
+{
+    if (sb->len + 1u < sb->cap) {
+        sb->buf[sb->len++] = c;
+        sb->buf[sb->len] = 0;
+    }
+}
+
+static void sb_str(sb_t *sb, const char *s)
+{
+    uint8_t i = 0;
+    while (s[i] != 0) {
+        sb_ch(sb, s[i]);
+        i++;
+    }
+}
+
+static void sb_num(sb_t *sb, int16_t value)
+{
+    char digits[8];
+    uint8_t n = 0;
+    uint16_t magnitude = (uint16_t)value;
+    if (value < 0) {
+        sb_ch(sb, '-');
+        magnitude = (uint16_t)(-value);
+    }
+    do {
+        digits[n++] = (char)('0' + (magnitude % 10u));
+        magnitude = (uint16_t)(magnitude / 10u);
+    } while (n < sizeof(digits) && magnitude);
+    while (n) {
+        sb_ch(sb, digits[--n]);
+    }
+}
+
+/* A card as the player reads it: "10S", "2H", "--" for nothing. The suit letter is the SNES
+ * port's, and the rank is a number up to 14 there too: both ports name a card the same way, so
+ * a message read on one machine means the same card on the other. */
+/* A card's rank as a face spells it: A, 2..10, J, Q, K. The text lines use the numeric label
+   below, which is the wording the SNES HUD uses; a card face is read at a glance, so it spells
+   the court cards. */
+static void rank_label(uint8_t card, char *out, uint8_t cap)
+{
+    sb_t sb;
+    sb_init(&sb, out, cap);
+    if (card_rank(card) >= FACE_RANK) {
+        sb_ch(&sb, "JQKA"[card_rank(card) - FACE_RANK]); /* 11..14, the court cards */
+    }
+    else {
+        sb_num(&sb, (int16_t)card_rank(card)); /* 2..10, spelled as they count */
+    }
+}
+
+static void card_label(uint8_t card, char *out, uint8_t cap)
+{
+    sb_t sb;
+    sb_init(&sb, out, cap);
+    if (card == CARD_NONE) {
+        sb_str(&sb, "--");
+        return;
+    }
+    sb_num(&sb, (int16_t)card_rank(card));
+    sb_ch(&sb, "HDSC"[card_suit(card)]);
+}
+
+/* ── the message, wrapped to the screen ────────────────────────────────────────────── */
+
+void screen_say(const char *text) { copy_text(message, MESSAGE_SIZE, text); }
+
+const char *screen_message(void) { return message; }
+
+/* Two lines of 20 columns. A word is broken only when it cannot fit on a line by itself, and a
+ * tail that does not fit ends in '+' - which the suite catches, because every message the game
+ * writes is pinned by wording and fits. */
+static void draw_message(void)
+{
+    static char head[LINE_SIZE];
+    static char tail[LINE_SIZE];
+    uint8_t i, break_at, last, taken;
+
+    if (message[0] == 0) {
+        fill_rect(0u, ROW_MESSAGE, GB_COLS, 2u, TILE_BLANK);
+        return;
+    }
+    /* the first line: as much as fits, ending at the last space before the edge */
+    break_at = 0;
+    last = 0;
+    for (i = 0; i < GB_COLS && message[i] != 0; i++) {
+        if (message[i] == ' ') {
+            break_at = i;
+        }
+        last = i;
+    }
+    if (message[i] != 0 && break_at) {
+        last = (uint8_t)(break_at - 1u);
+    }
+    for (i = 0; i <= last; i++) {
+        head[i] = message[i];
+    }
+    head[last + 1u] = 0;
+    draw_left(ROW_MESSAGE, head);
+
+    /* the rest, if any */
+    i = (uint8_t)(last + 1u);
+    while (message[i] == ' ') {
+        i++;
+    }
+    if (message[i] == 0) {
+        fill_rect(0u, (uint8_t)(ROW_MESSAGE + 1u), GB_COLS, 1u, TILE_BLANK);
+        return;
+    }
+    copy_text(tail, LINE_SIZE, &message[i]);
+    taken = str_len(&message[i]);
+    if (taken > GB_COLS) {
+        tail[GB_COLS - 1u] = '+';
+        tail[GB_COLS] = 0;
+    }
+    draw_left((uint8_t)(ROW_MESSAGE + 1u), tail);
+}
+
+/* ── the cards ─────────────────────────────────────────────────────────────────────── */
+
+uint8_t suit_tile(uint8_t card)
+{
+    switch (card_suit(card)) {
+        case SUIT_HEARTS:
+            return TILE_HEART;
+        case SUIT_DIAMONDS:
+            return TILE_DIAMOND;
+        case SUIT_SPADES:
+            return TILE_SPADE;
+        default:
+            return TILE_CLUB;
+    }
+}
+
+/* Is this card of the room already engaged? The engagement list is the engine's, and a card
+ * engaged stays in the room's slots, so the band has to mark it: the ring tile means hit. */
+static uint8_t card_engaged(const game_state_t *g, uint8_t slot)
+{
+    uint8_t i;
+    if (slot >= g->room_length) {
+        return 0;
+    }
+    for (i = 0; i < g->engaged_count; i++) {
+        if (is_same_card(g->engaged[i], g->room[slot])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A card, 5x5 tiles: a frame, its rank in the top left, its suit below it, the engaged mark in
+   the middle, and what it is - a weapon, a potion, or the suit again for a monster, whose value is
+   its rank and so needs no icon of its own.
+
+   The rank and the suit are the whole of a card's rules: the engine reads a monster's value, a
+   weapon's rank and a potion's suit from the same byte. So a card the player cannot read here is
+   not a rules failure, it is this function's, and the suite reads the tiles back to catch it. */
+static void draw_card(uint8_t slot, uint8_t card, uint8_t engaged)
+{
+    uint8_t x = (uint8_t)(slot * CARD_TILE_W);
+    uint8_t y = CARD_BAND_ROW;
+    uint8_t row;
+    char rank[4];
+    sb_t sb;
+
+    if (card == CARD_NONE) {
+        /* the room has fewer cards than slots: empty dungeon, not a card face */
+        fill_rect(x, y, CARD_TILE_W, CARD_TILE_H, TILE_SLOT);
+        return;
+    }
+    fill_rect(x, y, CARD_TILE_W, CARD_TILE_H, TILE_BLANK);
+    /* the frame: corners and the two sides; the top and bottom rows carry the rank */
+    put(x, y, TILE_FRAME_TL);
+    put((uint8_t)(x + 4u), y, TILE_FRAME_TR);
+    put(x, (uint8_t)(y + 4u), TILE_FRAME_BL);
+    put((uint8_t)(x + 4u), (uint8_t)(y + 4u), TILE_FRAME_BR);
+    for (row = 1u; row < 4u; row++) {
+        put(x, (uint8_t)(y + row), TILE_FRAME_ML);
+        put((uint8_t)(x + 4u), (uint8_t)(y + row), TILE_FRAME_MR);
+    }
+
+    /* rank, left to right: "3", "10", "A" - a two digit rank takes the second tile too */
+    sb_init(&sb, rank, sizeof(rank));
+    rank_label(card, rank, sizeof(rank));
+    for (row = 0u; rank[row] != 0 && row < 2u; row++) {
+        put((uint8_t)(x + 1u + row), (uint8_t)(y + 1u), GLYPH(rank[row]));
+    }
+    put((uint8_t)(x + 3u), (uint8_t)(y + 1u), suit_tile(card));
+    put((uint8_t)(x + 2u), (uint8_t)(y + 2u), engaged ? TILE_MARK : TILE_BLANK);
+    if (is_weapon(card)) {
+        put((uint8_t)(x + 2u), (uint8_t)(y + 3u), TILE_WEAPON);
+    }
+    else if (is_potion(card)) {
+        put((uint8_t)(x + 2u), (uint8_t)(y + 3u), TILE_POTION);
+    }
+    else {
+        put((uint8_t)(x + 2u), (uint8_t)(y + 3u), suit_tile(card));
+    }
+}
+
+/* The cursor: four sprites at the corners of the pointed card, positioned from the same
+ * arithmetic that draws it, so pointing and drawing cannot disagree. X = 0 hides a sprite (X = 8
+ * is the left edge), Y = 0 hides (Y = 16 is the top edge). */
+static void draw_cursor(const game_state_t *g)
+{
+    uint8_t px, py;
+    if (g_screen != SCREEN_ROOM || cursor >= g->room_length) {
+        staged_oam[0] = 0;
+        staged_oam[4] = 0;
+        staged_oam[8] = 0;
+        staged_oam[12] = 0;
+        return;
+    }
+    px = (uint8_t)(cursor * CARD_TILE_W * 8u);
+    py = (uint8_t)(CARD_BAND_ROW * 8u);
+    staged_oam[0] = (uint8_t)(py + 16u);
+    staged_oam[1] = (uint8_t)(px + 8u);
+    staged_oam[2] = TILE_CURSOR_TL;
+    staged_oam[4] = (uint8_t)(py + 16u);
+    staged_oam[5] = (uint8_t)(px + 8u + (CARD_TILE_W - 1u) * 8u);
+    staged_oam[6] = TILE_CURSOR_TR;
+    staged_oam[8] = (uint8_t)(py + 16u + (CARD_TILE_H - 1u) * 8u);
+    staged_oam[9] = (uint8_t)(px + 8u);
+    staged_oam[10] = TILE_CURSOR_BL;
+    staged_oam[12] = (uint8_t)(py + 16u + (CARD_TILE_H - 1u) * 8u);
+    staged_oam[13] = (uint8_t)(px + 8u + (CARD_TILE_W - 1u) * 8u);
+    staged_oam[14] = TILE_CURSOR_BR;
+}
+
+/* ── the screens ───────────────────────────────────────────────────────────────────── */
+
+static void draw_help(void)
+{
+    draw_left(ROW_HELP, "A ENGAGE  B AVOID");
+    draw_left((uint8_t)(ROW_HELP + 1u), "SEL WEAPON START NEW");
+}
+
+static void draw_hud(const game_state_t *g)
+{
+    static char line[LINE_SIZE];
+    static char name[6];
+    sb_t sb;
+
+    /* "HEALTH 20/20 DECK 40" is 20 columns: the widest line in the game, and exactly the screen. */
+    sb_init(&sb, line, sizeof(line));
+    sb_str(&sb, "HEALTH ");
+    sb_num(&sb, (int16_t)g->player.health);
+    sb_ch(&sb, '/');
+    sb_num(&sb, MAX_HEALTH);
+    sb_str(&sb, " DECK ");
+    sb_num(&sb, (int16_t)g->deck_length);
+    draw_left(ROW_HEALTH, line);
+
+    sb_init(&sb, line, sizeof(line));
+    sb_str(&sb, "WEAPON ");
+    card_label(g->player.weapon_card, name, sizeof(name));
+    sb_str(&sb, name);
+    sb_str(&sb, " TAKEN ");
+    sb_num(&sb, (int16_t)g->player.attached_count);
+    draw_left(ROW_WEAPON, line);
+
+    draw_left(ROW_POTION, g->potion_used_this_room ? "POTION USED" : "POTION READY");
+    /* the weapon's wear limit, as the number the player has to beat: a weapon fights only a
+       monster weaker than the last monster attached to it */
+    if (g->player.weapon_card != CARD_NONE && g->player.attached_count) {
+        sb_init(&sb, line, sizeof(line));
+        sb_str(&sb, "NEED <");
+        sb_num(&sb, (int16_t)card_rank(g->player.attached[g->player.attached_count - 1u]));
+        draw_right(ROW_POTION, line);
+    }
+    else {
+        /* "ENGAGED 3/3" is the room's count: the same column also tells a player how close the
+           room is to closing, which is the number that decides whether avoiding is possible. */
+        draw_right(ROW_POTION, g->must_complete_room ? "MUST FIGHT" : "");
+    }
+}
+
+/* The room's engagement list: the cards the player has already committed to. The rules keep them
+ * because completing the room is what removes them, and 3 of them is the win. */
+static void draw_engaged(const game_state_t *g)
+{
+    static char line[LINE_SIZE];
+    static char name[6];
+    sb_t sb;
+    uint8_t i;
+
+    sb_init(&sb, line, sizeof(line));
+    sb_str(&sb, "ENGAGED:");
+    for (i = 0; i < g->engaged_count; i++) {
+        sb_ch(&sb, ' ');
+        card_label(g->engaged[i], name, sizeof(name));
+        sb_str(&sb, name);
+    }
+    if (!g->engaged_count) {
+        sb_str(&sb, " NONE");
+    }
+    draw_left(ROW_ROOM, line);
+}
+
+static void paint_title(void)
+{
+    static char line[LINE_SIZE];
+    sb_t sb;
+
+    fill_all(TILE_WALL);
+    fill_rect(0u, 4u, GB_COLS, 10u, TILE_BLANK);
+    draw_center(5u, "SCOUNDREL");
+    draw_center(7u, "A CARD CRAWL");
+    sb_init(&sb, line, sizeof(line));
+    sb_str(&sb, "SEED ");
+    sb_num(&sb, (int16_t)shown_seed);
+    draw_center(9u, line);
+    draw_center(12u, "HEARTS HEAL");
+    draw_center(13u, "DIAMONDS ARM YOU");
+    draw_center(14u, "SPADES CLUBS HURT");
+    draw_center(16u, "PRESS START");
+}
+
+static void paint_room(const game_state_t *g)
+{
+    fill_all(TILE_WALL);
+    fill_rect(0u, ROW_HEALTH, GB_COLS, 3u, TILE_BLANK);
+    fill_rect(0u, CARD_BAND_ROW, GB_COLS, CARD_TILE_H, TILE_BLANK);
+    /* the weapon-mode strip: the one line the UI owns, and the reason a player knows whether A
+       means a fight with the weapon or bare-handed */
+    fill_rect(0u, ROW_MODE, GB_COLS, 1u, TILE_BLANK);
+    if (weapon_mode) {
+        draw_center(ROW_MODE, "FIGHT WITH WEAPON");
+    }
+    fill_rect(0u, ROW_ROOM, GB_COLS, 1u, TILE_BLANK);
+    fill_rect(0u, ROW_MESSAGE, GB_COLS, 2u, TILE_BLANK);
+    fill_rect(0u, ROW_HELP, GB_COLS, 2u, TILE_BLANK);
+    draw_hud(g);
+    {
+        uint8_t slot;
+        for (slot = 0; slot < ROOM_SIZE; slot++) {
+            draw_card(slot, slot < g->room_length ? g->room[slot] : CARD_NONE,
+                      card_engaged(g, slot));
+        }
+    }
+    draw_cursor(g);
+    draw_engaged(g);
+    draw_message();
+    draw_help();
+}
+
+static void paint_over(const game_state_t *g)
+{
+    static char line[LINE_SIZE];
+    sb_t sb;
+    uint16_t left = 0;
+    uint8_t i;
+
+    fill_all(TILE_WALL);
+    fill_rect(0u, 3u, GB_COLS, 13u, TILE_BLANK);
+    draw_center(4u, g_result == GAME_WON ? "YOU ESCAPED" : "YOU WERE SLAIN");
+    sb_init(&sb, line, sizeof(line));
+    sb_str(&sb, "SCORE ");
+    sb_num(&sb, g->score);
+    draw_center(7u, line);
+    sb_init(&sb, line, sizeof(line));
+    sb_str(&sb, "HEALTH LEFT ");
+    sb_num(&sb, (int16_t)g->player.health);
+    draw_center(8u, line);
+    for (i = 0; i < g->deck_length; i++) {
+        if (is_monster(g->deck[i])) {
+            left += card_value(g->deck[i]);
+        }
+    }
+    sb_init(&sb, line, sizeof(line));
+    sb_str(&sb, "MONSTERS LEFT ");
+    sb_num(&sb, (int16_t)left);
+    draw_center(9u, line);
+    sb_init(&sb, line, sizeof(line));
+    sb_str(&sb, "SEED ");
+    sb_num(&sb, (int16_t)shown_seed);
+    draw_center(11u, line);
+    draw_center(16u, "PRESS START");
+}
+
+/* ── the diff that decides whether a frame paints ──────────────────────────────────── */
+
+/* The frame's view, compared with the last one painted: 1 when something the screens show is
+ * different, 0 when the state and the message are as they were. Every field the screens read is
+ * in the snapshot, and the message is text the HUD does not otherwise carry, so it is compared
+ * too - a new message has to repaint the message rows. */
+static uint8_t view_changed(const game_state_t *g)
+{
+    uint8_t now[SNAP_SIZE];
+    uint8_t moved = 0;
+    uint8_t i;
+
+    now[0] = (uint8_t)g_screen;
+    now[1] = g->player.health;
+    now[2] = g->player.weapon_card;
+    now[3] = g->player.attached_count;
+    now[4] = g->room_length;
+    now[5] = g->deck_length;
+    now[6] = (uint8_t)g->status;
+    now[7] = g->must_complete_room;
+    now[8] = g->potion_used_this_room;
+    now[9] = g->engaged_count;
+    now[10] = cursor;
+    now[11] = (uint8_t)g->score;
+    now[12] = (uint8_t)(g->score >> 8);
+    for (i = 0; i < ROOM_SIZE; i++) {
+        now[13u + i] = g->room[i];
+    }
+    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {
+        now[17u + i] = g->engaged[i];
+    }
+    now[20] = weapon_mode;
+    if (!have_snapshot) {
+        moved = 1;
+    }
+    else {
+        for (i = 0; i < SNAP_SIZE; i++) {
+            if (snapshot[i] != now[i]) {
+                moved = 1;
+            }
+        }
+        for (i = 0; i < MESSAGE_SIZE; i++) {
+            if (snap_message[i] != message[i]) {
+                moved = 1;
+            }
+        }
+    }
+    for (i = 0; i < SNAP_SIZE; i++) {
+        snapshot[i] = now[i];
+    }
+    for (i = 0; i < MESSAGE_SIZE; i++) {
+        snap_message[i] = message[i];
+    }
+    have_snapshot = 1;
+    return moved;
+}
+
+/* ── the public surface ────────────────────────────────────────────────────────────── */
+
+void screen_init(const uint8_t *tile_data, uint16_t tile_count)
+{
+    uint8_t i;
+    fill_all(TILE_BLANK);
+    for (i = 0; i < OAM_SIZE; i++) {
+        staged_oam[i] = 0;
+    }
+    clear_rows_dirty();
+    map_bytes = 0;
+    oam_flushes = 0;
+    widest_line = 0;
+    line_overflow = 0;
+    map_dirty = 0;
+    have_snapshot = 0;
+    cursor = 0;
+    weapon_mode = 0;
+    message[0] = 0;
+    snap_message[0] = 0;
+    /* The pool is 4 KB, uploaded once with the LCD off. It is the only transfer of its size the
+       port makes, and it is not inside a frame. */
+    tile_bytes = 0;
+    if (tile_data && tile_count) {
+        /* One page (256 bytes, 16 tiles) per transfer. A single 4 KB copy through a generic
+           pointer is what the platform's byte-copy traps live in - SDCC sm83 miscompiles a
+           long write through a pointer into VRAM, and 256 bytes is the granularity the
+           hardware itself uses (OAM DMA is one page). The page loop is also what a vblank
+           mid-frame tile update would use, so the boot path exercises the shape the frame
+           path needs. */
+        uint16_t at;
+        for (at = 0u; at + TILES_PER_TRANSFER <= tile_count; at += TILES_PER_TRANSFER) {
+            vram_write_tiles((uint16_t)(at / 16u), &tile_data[at], TILES_PER_TRANSFER);
+        }
+        if (at < tile_count) {
+            vram_write_tiles((uint16_t)(at / 16u), &tile_data[at], (uint16_t)(tile_count - at));
+        }
+        tile_bytes = tile_count;
+    }
+}
+
+screen_t screen_current(void) { return g_screen; }
+uint8_t screen_result(void) { return g_result; }
+uint8_t screen_room_cursor(void) { return cursor; }
+void screen_room_cursor_set(uint8_t slot) { cursor = slot; }
+void screen_weapon_mode(uint8_t on) { weapon_mode = on; }
+uint8_t screen_weapon_mode_on(void) { return weapon_mode; }
+uint16_t screen_map_bytes(void) { return map_bytes; }
+uint16_t screen_oam_flushes(void) { return oam_flushes; }
+uint16_t screen_tile_bytes(void) { return tile_bytes; }
+uint8_t screen_widest(void) { return widest_line; }
+uint8_t screen_line_overflow(void) { return line_overflow; }
+const uint8_t *screen_map(void) { return map; }
+const uint8_t *screen_oam(void) { return staged_oam; }
+
+void screen_show(screen_t which, const game_state_t *state, uint16_t seed)
+{
+    shown_seed = seed;
+    g_screen = which;
+    if (which == SCREEN_GAME_OVER) {
+        g_result = game_status(state) == GAME_WON ? GAME_WON : GAME_LOST;
+    }
+    /* The map is dirty from here, not from inside the paint functions: a screen that painted and
+       forgot to say so is a blank display with nothing to read. */
+    clear_rows_dirty();
+    map_dirty = 1;
+    if (which == SCREEN_ROOM) {
+        cursor = 0;
+        paint_room(state);
+    }
+    else if (which == SCREEN_GAME_OVER) {
+        paint_over(state);
+    }
+    else {
+        paint_title();
+    }
+}
+
+uint8_t screen_redraw(const game_state_t *state, uint8_t first)
+{
+    if (first) {
+        have_snapshot = 0;
+    }
+    /* first: force the paint, and take the snapshot the next frame diffs against. */
+    if (!view_changed(state)) {
+        return 0;
+    }
+    clear_rows_dirty();
+    map_dirty = 1;
+    if (g_screen == SCREEN_ROOM) {
+        paint_room(state);
+    }
+    else if (g_screen == SCREEN_GAME_OVER) {
+        paint_over(state);
+    }
+    else {
+        paint_title();
+    }
+    return 1;
+}
+
+void screen_flush(void)
+{
+    uint8_t row;
+    uint8_t sent = 0;
+
+    wait_vblank();
+    ui_oam_dma_flush();
+    oam_flushes++;
+    /* The visible corner of the map, one row per transfer, inside vblank, and at most
+       ROWS_PER_FLUSH of them: the rest go in the next frames. A row of the map is a 20 byte copy
+       from row * 32, because the map's stride is 32 columns. */
+    for (row = 0; row < GB_ROWS && sent < ROWS_PER_FLUSH; row++) {
+        if (row_dirty[row]) {
+            vram_write_map_row(row, &map[(uint16_t)row * GB_MAP_COLS]);
+            row_dirty[row] = 0;
+            sent++;
+        }
+    }
+    map_bytes = (uint16_t)(sent * GB_COLS);
+    map_dirty = 0;
+    for (row = 0; row < GB_ROWS; row++) {
+        if (row_dirty[row]) {
+            map_dirty = 1;
+        }
+    }
+}
+
+const char *screen_line_text(uint8_t row)
+{
+    uint8_t col;
+    for (col = 0; col < GB_COLS; col++) {
+        uint8_t tile = map[(uint16_t)row * GB_MAP_COLS + col];
+        line_buf[col] = (tile >= GLYPH_BASE && tile < (uint8_t)(GLYPH_BASE + 96u))
+                            ? (char)(tile - GLYPH_BASE + 32u)
+                            : '.';
+    }
+    line_buf[GB_COLS] = 0;
+    return line_buf;
+}
