@@ -329,6 +329,95 @@ static uint8_t room_index(const game_state_t *game, uint8_t card) {
     return game->room_length;
 }
 
+/** The cards in play are cards the scenario dealt, and the count is exactly right once the rooms the
+ *  case completed are subtracted: the three engaged cards of a completed room are the only cards that
+ *  ever leave the game.
+ *
+ *  The deck, the room and the engagement list are the three places a card of the deck lives, so those
+ *  three are counted. The weapon and the monsters attached to it are not a fourth place: the engine
+ *  equips a card it has just engaged, so they are the player's copies of cards the engagement list
+ *  already holds, and they outlive it. They are checked to be cards that were dealt, and not counted
+ *  again.
+ *
+ *  A room that duplicates a card, an engagement that loses one, a completion that drops the kept card:
+ *  the rules break this invariant in ways no single expectation of a case notices, and it is the one
+ *  every action has to keep. */
+static void check_conservation(const char *name, const uint8_t *dealt, uint8_t dealt_count,
+                               uint8_t completions, const game_state_t *game) {
+    int counts[256];
+    int surplus = 0;
+    int outside = 0;
+    uint8_t in_play = 0;
+    uint8_t index;
+    char label[MAX_NAME + 48];
+
+    memset(counts, 0, sizeof(counts));
+    for (index = 0; index < dealt_count; index++) {
+        counts[dealt[index]]++;
+    }
+
+#define TAKE(card)             \
+    do {                       \
+        counts[card]--;        \
+        if (counts[card] < 0) { \
+            surplus = 1;       \
+        }                      \
+        in_play++;             \
+    } while (0)
+
+#define MUST_HAVE_BEEN_DEALT(card)   \
+    do {                             \
+        int copies = 0;              \
+        uint8_t dealt_index;         \
+        for (dealt_index = 0; dealt_index < dealt_count; dealt_index++) { \
+            if (is_same_card(dealt[dealt_index], (card))) { \
+                copies = 1;          \
+            }                        \
+        }                            \
+        if (!copies) {               \
+            outside = 1;             \
+        }                            \
+    } while (0)
+
+    for (index = 0; index < game->deck_length; index++) {
+        TAKE(game->deck[index]);
+    }
+    for (index = 0; index < game->room_length; index++) {
+        TAKE(game->room[index]);
+    }
+    for (index = 0; index < game->engaged_count; index++) {
+        TAKE(game->engaged[index]);
+    }
+    if (game->player.weapon_card != CARD_NONE) {
+        MUST_HAVE_BEEN_DEALT(game->player.weapon_card);
+    }
+    for (index = 0; index < game->player.attached_count; index++) {
+        MUST_HAVE_BEEN_DEALT(game->player.attached[index]);
+    }
+#undef TAKE
+#undef MUST_HAVE_BEEN_DEALT
+
+    snprintf(label, sizeof(label), "%s never plays a card it was not dealt", name);
+    test_report(label, __LINE__, !surplus && !outside);
+
+    snprintf(label, sizeof(label), "%s accounts for every card it dealt", name);
+    test_report(label, __LINE__,
+                in_play == (uint8_t)(dealt_count - (uint8_t)(completions * CARDS_TO_COMPLETE_ROOM)));
+}
+
+/** How many copies of a card a scenario's room holds: a deck may deal the same card twice, so
+ *  "is it in the room" is not a question with one answer. */
+static uint8_t count_in_room(const game_state_t *game, uint8_t card) {
+    uint8_t count = 0;
+    uint8_t index;
+    for (index = 0; index < game->room_length; index++) {
+        if (is_same_card(game->room[index], card)) {
+            count++;
+        }
+    }
+    return count;
+}
+
 /** Applies the action on the words of the line, and reports whether the rules refused it. */
 static int apply_action(game_state_t *game, size_t count) {
     uint8_t card;
@@ -346,15 +435,62 @@ static int apply_action(game_state_t *game, size_t count) {
         index = room_index(game, card);
         /* The predicate the screen asks, then the action itself: they may not disagree. */
         CHECK_EQ(can_engage_card(game, index), index < game->room_length);
-        return engage_card(game, index, use_weapon) != 0;
+        uint8_t in_room = count_in_room(game, card);
+        uint8_t room_length = game->room_length;
+        const int refused = engage_card(game, index, use_weapon) != 0;
+        if (!refused) {
+            /* The engaged card leaves the room - exactly one copy of it, since a scenario's deck may
+               deal a card twice - the room shrinks by that one card, and the engagement list records
+               it last, in the order the engagements happened. */
+            CHECK_EQ(count_in_room(game, card), in_room - 1u);
+            CHECK_EQ(game->room_length, room_length - 1u);
+            CHECK_CARD(game->engaged[game->engaged_count - 1u], card);
+        }
+        return refused;
     }
     if (word_equals(0, "avoid") && count == 1) {
+        uint8_t sequence[DECK_SIZE];
+        uint8_t old_room_length = game->room_length;
+        uint8_t old_deck_length = game->deck_length;
+        uint8_t length = 0;
+        uint8_t i;
         CHECK_EQ(can_avoid(game), 1);
-        return avoid_room(game) != 0;
+        /* The order the rule says the deck is in afterwards: the deck as it stands - the room's cards
+           are not in it, they are in the room - then the avoided room whole. The new room is what
+           comes off the top of that. */
+        for (i = 0; i < old_deck_length; i++) {
+            sequence[length++] = game->deck[i];
+        }
+        for (i = 0; i < old_room_length; i++) {
+            sequence[length++] = game->room[i];
+        }
+        CHECK_EQ(avoid_room(game), 0);
+
+        const uint8_t dealt = length < ROOM_SIZE ? length : ROOM_SIZE;
+        CHECK_EQ(game->room_length, dealt);
+        for (i = 0; i < dealt; i++) {
+            CHECK_CARD(game->room[i], sequence[i]);
+        }
+        /* Avoiding costs no cards: the deck is the sequence with the new room taken off its top, and
+           so the room the player just left is the last ROOM_SIZE cards of it. */
+        CHECK_EQ(game->deck_length, (uint8_t)(length - dealt));
+        for (i = 0; i < game->deck_length; i++) {
+            CHECK_CARD(game->deck[i], sequence[dealt + i]);
+        }
+        CHECK_EQ(game->engaged_count, 0u);
+        CHECK_EQ(game->must_complete_room, 1u);
+        return 0;
     }
     if (word_equals(0, "complete") && count == 1) {
         CHECK_EQ(can_complete_room(game), 1);
-        return complete_room(game) != 0;
+        /* The room's last card is the one it keeps, and it is dealt last in the next room: the order
+           the scenarios spell, and the order the screen draws. */
+        uint8_t kept = game->room[game->room_length - 1u];
+        CHECK_EQ(complete_room(game), 0);
+        CHECK_EQ(game->room_length, ROOM_SIZE);
+        CHECK_CARD(game->room[ROOM_SIZE - 1u], kept);
+        CHECK_EQ(game->engaged_count, 0u);
+        return 0;
     }
     test_report("every action of the fixture is an action the rules have", __LINE__, 0);
     return 0;
@@ -397,6 +533,9 @@ static void run(const char *path) {
     unsigned long long digest = 0;
     game_state_t game;
     uint8_t deck[DECK_SIZE];
+    uint8_t dealt[DECK_SIZE];
+    uint8_t dealt_count = 0;
+    uint8_t completions = 0;
     Expectation expectation;
     int in_case = 0;
     int deck_seen = 0;
@@ -441,6 +580,7 @@ static void run(const char *path) {
                                                offset == 0 ? "" : " ", words[index]);
                 }
             }
+            test_case(name);
             continue;
         }
         if (!in_case) {
@@ -451,6 +591,7 @@ static void run(const char *path) {
         if (word_equals(0, "deck")) {
             uint8_t length_of_deck = 0;
             deck_seen = 1;
+            dealt_count = 0;
             if (!word_equals(1, "none")) {
                 for (index = 1; index < count; index++) {
                     uint8_t card;
@@ -461,7 +602,12 @@ static void run(const char *path) {
                     deck[length_of_deck++] = card;
                 }
             }
+            /* The deck as dealt is the set of cards every action of the case has to account for. */
+            memcpy(dealt, deck, length_of_deck);
+            dealt_count = length_of_deck;
+            completions = 0;
             create_game_with_deck(&game, deck, length_of_deck);
+            check_conservation(name, dealt, dealt_count, completions, &game);
             continue;
         }
         if (word_equals(0, "end")) {
@@ -484,6 +630,12 @@ static void run(const char *path) {
             CHECK(was_refused);
         } else {
             CHECK(!was_refused);
+            /* Every action of the case leaves the state holding the scenario's cards, in one place
+               each: the invariant the rules keep in every function, not the one a case expects. */
+            if (word_equals(0, "complete")) {
+                completions++;
+            }
+            check_conservation(name, dealt, dealt_count, completions, &game);
         }
     }
 

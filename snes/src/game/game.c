@@ -132,7 +132,9 @@ int avoid_room(game_state_t *g) {
     }
     g->engaged_count = 0;
     g->must_complete_room = 1;
-    g->potion_used_this_room = 0;
+    /* The new room is not cleared of a potion: the flag can only be set by engaging a potion, and
+       engaging anything is what makes a room unavoidable, so a room the player can avoid never has
+       one to clear. can_avoid is what makes that true; the flag's own comment names the invariant. */
     update_state(g);
     return 0;
 }

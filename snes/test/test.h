@@ -14,6 +14,14 @@
 static size_t tests_run;
 static size_t tests_failed;
 
+/* A runner that reads named cases names the one it is running, so a failure in a long run says
+   which case it came from and not only which expression. */
+static const char *tests_case;
+
+static inline void test_case(const char *name) {
+    tests_case = name;
+}
+
 /* Every check is counted, so a test that quietly stops running its assertions is a failure. */
 static inline void test_report(const char *expression, int line, int passed) {
     tests_run++;
@@ -21,6 +29,10 @@ static inline void test_report(const char *expression, int line, int passed) {
         return;
     }
     tests_failed++;
+    if (tests_case != NULL) {
+        fprintf(stderr, "    %s:%d: %s: %s\n", __FILE__, line, tests_case, expression);
+        return;
+    }
     fprintf(stderr, "    %s:%d: %s\n", __FILE__, line, expression);
 }
 

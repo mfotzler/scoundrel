@@ -44,8 +44,10 @@ typedef struct {
     uint8_t deck_length;
     game_status_t status;
     int16_t score;
-    uint8_t must_complete_room;   /* previous room was avoided */
-    uint8_t potion_used_this_room;
+    uint8_t must_complete_room;   /* the room before this one was avoided, so this one must be completed */
+    uint8_t potion_used_this_room; /* this room has already lent the player a potion. Drinking a
+                                      potion sets it, and drinking is what makes a room unavoidable,
+                                      so completing a room is the only way it is ever cleared. */
     /** The room's cards engaged so far, in the order they were engaged. They leave the game when
      * the room is completed, which is why the room has to remember them: the game is won by
      * engaging the third card of a room the deck can no longer refill, and a room with a card

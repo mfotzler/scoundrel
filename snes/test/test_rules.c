@@ -636,48 +636,45 @@ static void test_completing_a_room_keeps_its_last_card_last(void) {
     CHECK_EQ(cards_in_play(&game), 11u);
 }
 
-static void test_a_new_room_starts_clean(void) {
+static void test_the_room_after_a_completed_room_starts_clean(void) {
+    /* The flag that lends a room one potion is set by drinking it, and completing the room is the
+       only way it ever clears: engaging a card is what sets it, and a room with a card engaged
+       cannot be avoided. The engine leans on that invariant - avoid_room does not clear the flag,
+       because a room it lets the player avoid never has it set - so it is pinned here. The way to
+       prove a room has its potion back is to drink it: the room's kept card is a potion, and the
+       room after a completion has to heal the player with it. */
     uint8_t cards[17];
-    spades_run(cards, 10);
-    cards[10] = CARD(CLUBS, 2);
-    cards[11] = CARD(CLUBS, 3);
-    cards[12] = CARD(CLUBS, 4);
-    cards[13] = CARD(CLUBS, 5);
-    cards[14] = CARD(CLUBS, 6);
-    cards[15] = CARD(HEARTS, 3);
-    cards[16] = CARD(HEARTS, 4);
+    cards[0] = CARD(SPADES, 2);
+    cards[1] = CARD(SPADES, 3);
+    cards[2] = CARD(HEARTS, 2);
+    cards[3] = CARD(HEARTS, 3); /* the room's kept card, and a potion */
+    spades_run(cards + 4, 11);
+    cards[15] = CARD(CLUBS, 2);
+    cards[16] = CARD(CLUBS, 3);
     game_state_t game = game_from(cards, 17);
 
-    /* A room the player avoids is a room they never touched, so it had no potion drunk in it, and
-       the room it deals owes the next one an avoid it must complete. */
-    CHECK_EQ(game.potion_used_this_room, 0u);
-    CHECK_ACCEPTED(avoid_room(&game));
-    CHECK_EQ(game.must_complete_room, 1u);
-    CHECK_EQ(game.potion_used_this_room, 0u);
+    /* Take the room's damage first, so the potions have somewhere to heal to. */
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_EQ(game.player.health, MAX_HEALTH - (2 + 3));
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_EQ(game.potion_used_this_room, 1u);
+    CHECK_EQ(game.player.health, MAX_HEALTH - (2 + 3) + 2u);
 
-    /* The other way into a clean room: drink this one's potion and complete it. The engine clears
-       the flag on completing, and the flag is set only by engaging a potion - and engaging one is
-       what makes a room unavoidable - so the clear on avoid is a rule the player cannot reach. */
-    uint8_t drank[17];
-    drank[0] = CARD(HEARTS, 2);
-    drank[1] = CARD(SPADES, 2);
-    drank[2] = CARD(SPADES, 3);
-    drank[3] = CARD(HEARTS, 3);
-    spades_run(drank + 4, 11);
-    drank[15] = CARD(CLUBS, 2);
-    drank[16] = CARD(CLUBS, 3);
-    game_state_t next = game_from(drank, 17);
+    CHECK_CAN(can_complete_room(&game));
+    CHECK_ACCEPTED(complete_room(&game));
 
-    CHECK_ACCEPTED(engage_card(&next, 0, 0));
-    CHECK_EQ(next.potion_used_this_room, 1u);
-    CHECK_ACCEPTED(engage_card(&next, 0, 0));
-    CHECK_ACCEPTED(engage_card(&next, 0, 0));
-    CHECK_CAN(can_complete_room(&next));
-    CHECK_ACCEPTED(complete_room(&next));
-    CHECK_EQ(next.must_complete_room, 0u);
-    CHECK_EQ(next.potion_used_this_room, 0u);
-    CHECK_EQ(next.engaged_count, 0u);
-    CHECK_EQ(next.room_length, ROOM_SIZE);
+    CHECK_EQ(game.must_complete_room, 0u);
+    CHECK_EQ(game.potion_used_this_room, 0u);
+    CHECK_EQ(game.engaged_count, 0u);
+    CHECK_EQ(game.room_length, ROOM_SIZE);
+    CHECK_CAN(can_avoid(&game));
+
+    /* The room's kept card, last in the new room, is that potion, and this room drinks it free. */
+    CHECK_CARD(game.room[CARDS_TO_COMPLETE_ROOM], CARD(HEARTS, 3));
+    CHECK_ACCEPTED(engage_card(&game, at(&game, CARD(HEARTS, 3)), 0));
+    CHECK_EQ(game.potion_used_this_room, 1u);
+    CHECK_EQ(game.player.health, MAX_HEALTH);
 }
 
 /* ------------------------------------------------------------------ the player, through the room */
@@ -727,6 +724,27 @@ static void test_a_weapon_pays_its_rank_and_the_monster_is_attached(void) {
     CHECK_EQ(game.player.health, MAX_HEALTH - 2u);
     CHECK_EQ(game.player.attached_count, 1u);
     CHECK_CARD(game.player.attached[0], CARD(SPADES, 4));
+}
+
+static void test_declining_the_weapon_costs_the_full_rank_and_fights_nothing(void) {
+    /* A usable weapon is only used when the player asks for it. Declining it is a real choice: the
+       monster takes its full rank, the weapon keeps its rank for later, and the monster is not
+       attached to it - a weapon is only narrowed by the monsters it actually fought. */
+    uint8_t cards[8];
+    cards[0] = CARD(DIAMONDS, 2);
+    cards[1] = CARD(SPADES, 4);
+    cards[2] = CARD(HEARTS, 2);
+    cards[3] = CARD(HEARTS, 3);
+    spades_run(cards + 4, 4);
+    game_state_t game = game_from(cards, 8);
+
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_CAN(is_weapon_usable(&game, CARD(SPADES, 4)));
+
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_EQ(game.player.health, MAX_HEALTH - 4u);
+    CHECK_EQ(game.player.attached_count, 0u);
+    CHECK_CARD(game.player.weapon_card, CARD(DIAMONDS, 2));
 }
 
 static void test_a_weapon_stronger_than_the_monster_deals_nothing(void) {
@@ -1156,11 +1174,12 @@ int main(void) {
     test_engaging_a_card_moves_it_into_the_engagement_list();
     test_a_room_only_has_three_cards_to_engage();
     test_completing_a_room_keeps_its_last_card_last();
-    test_a_new_room_starts_clean();
+    test_the_room_after_a_completed_room_starts_clean();
 
     test_a_monster_costs_its_rank();
     test_a_weapon_asked_for_and_not_equipped_is_no_weapon();
     test_a_weapon_pays_its_rank_and_the_monster_is_attached();
+    test_declining_the_weapon_costs_the_full_rank_and_fights_nothing();
     test_a_weapon_stronger_than_the_monster_deals_nothing();
     test_the_monsters_attached_to_a_weapon_keep_the_order_they_were_fought_in();
     test_a_weapon_is_used_against_what_it_can_still_be_used_against();
