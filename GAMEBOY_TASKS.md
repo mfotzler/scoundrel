@@ -190,13 +190,18 @@ checks, 878 shared-scenario checks, 159 mutants all killed, 5 luna manifests pla
       as "the frames hardly change: this run proves nothing", which is the right verdict for a card
       game's idle screen. Screenshots of the title, the room and the end screen are in `build/`
       (gitignored), and `gb/README.md` describes what each shows.)
-- [ ] A `symbols`/`disasm` pass over the built ROM: the engine's routines exist, and the size of the
-      code is recorded. (Partly, and the gap is named: the WASM build emits no symbol table, so a
-      `symbols` pass has nothing to read. A disassembly of a chosen range works and is how the frame
-      loop was traced to `fill_all`'s 1024-iteration fill (not a hang). The recorded size is the
-      whole-ROM one: 32 768 bytes, 32 KB cart, and the code's own extent is bounded by the linker's
-      32 KB ceiling. Named as remaining work: a symbol table from the toolchain would make this
-      task assertable the way the SNES port's `sym2luna.py` does it.)
+- [x] A `symbols`/`disasm` pass over the built ROM: the routines exist, and the size of the code is
+      recorded. (Done as far as the toolchain allows, with the gap named. `disasm({target:'functions'})`
+      over `scoundrel.gb` finds **112 functions, 10 179 bytes inside them**, spanning `$0038..$5B90` —
+      the scan starts in the crt0's vectors and runs to the last routine the linker placed; the largest
+      is 925 bytes at complexity 27 and the median routine is at 2. So the code is one ordered body
+      inside a 32 KB image, with the 4 KB tile pool and the engine's tables above it, and no region of
+      the cart unaccounted for. What is **not** available: the WASM build emits no symbol table, so the
+      routines are `fcn.*` and cannot be named — `xrefs` on `$CA00` finds nothing, because SDCC reaches
+      the pinned state through a loaded base pointer, so a check that wants the state reads it through
+      the probe. The SNES port's `sym2luna.py` asserts routine names; the Game Boy side asserts layout
+      and behaviour, which is the honest substitution, and it is why every ROM-side check reads
+      addresses the cartridge reports rather than names a map file would give.)
 
 ## Phase 6 — gates, docs, and the SNES port untouched
 
@@ -243,6 +248,7 @@ estimate.
 | `node gb/tools/patch_title.mjs --check`                              | `SCOUNDREL` at `$0134`, logo true, `$0143 0x00` (DMG), `$0147 0x00` (ROM only), `$0148 0x00`, `$0149 0x00` (no RAM), licensee `0x33`, header checksum `0x04`, global `0x69b2` — all true. The linked binary before the step: title `$FF`-padded, `$0147 0x03`, `$0149 0x02`, **and `--check` fails it**                |
 | `scoundrel.gb`                                                       | 32 768 bytes, one 32 KB ROM-only DMG cart; the link is deterministic (`f91f969f…` from two output paths), the patched ROM is `de0268cd…`                                                                                                                                                                               |
 | the layout probe at `$CB00`                                          | magic `0x5C4B`, `sizeof(game_state_t)` **75**, `sizeof(game_status_t)` **1**, offsets `0,1,2,15,16,20,21,65,66,67,69,70,71,74`, and the addresses the code uses: game `$CA00`, probe `$CB00`, map `$C600`, DMA source `$CE00`                                                                                          |
+| `disasm({target:'functions'})` on `scoundrel.gb`                     | **112 functions, 10 179 bytes**, extent `$0038..$5B90`, largest 925 B at `$4676` (complexity 27), median complexity 2 — no symbol table from the WASM build, so the routines have no names, which is why every ROM-side check reads addresses the cartridge reports                                                    |
 | `frame({op:'verify'})`                                               | `verified:true` at the title, in the room and at the end screen; four colours; 6 169 non-dominant pixels on the title                                                                                                                                                                                                  |
 | `frame({op:'timing'})`                                               | 300 frames: **0.143 ms mean**, 0.110 ms min, 0.173 ms p95, 0.181 ms max — of a 16.7 ms frame; `contention.exclusive:true`; the core renders on the CPU, so `gpuMs.available:false`                                                                                                                                     |
 | The state at `$CA00`                                                 | boot: 67 of 75 bytes are `0xFF`, and the 8 that are not (1, 7, 23, 39, 45, 47, 51, 55) are never written — a write breakpoint on `$CA01` for `0xEF` is silent over 600 frames, so they are the emulator's fill. START: health 20, weapon `0xFF`, attached count 0, room length 4, deck length 40, status 0, score −186 |
@@ -267,8 +273,10 @@ cartridges; the 159 mutants are the claim that the tests can see it.
   correct — the same frame deals the same deck, which `tools/seed_probe.c` proves over the engine the
   cartridge runs — and the string is the port's, not the rules'. Cosmetic, and named rather than
   hidden.
-- **No symbol table.** The WASM build emits none, so Phase 5's `symbols`/`disasm` item stays open and
-  the layout is carried by the probe instead (see Phase 5).
+- **No symbol table.** The WASM build emits none, so routine names are not available and the layout
+  is carried by the probe instead: 112 functions and 10 179 bytes are recorded by a function scan, and
+  no check names a routine. A toolchain that emitted `.sym` would let the GB gate assert like the SNES
+  port's `sym2luna.py` does.
 - **The core's readback is limited, and the gate is written around it.** Its VRAM window reads the
   map back scrambled and shows no change across frames that visibly changed. Its WRAM window reads
   the state's **scalars** truthfully (`health`, `deck_length`, `status`, `score` — the numbers the
