@@ -33,7 +33,15 @@
  * `extern __at (0xC100) uint8_t shadow_oam[160];`). SDCC's own words when the two halves disagree
  * are an error, "extern definition for `X` mismatches with declaration", which is the good outcome:
  * the shape is checked by the compiler, and the probe's `game_addr` is the second pair of eyes. */
-GB_AT(GAME_RAM) game_state_t game;
+/* Not pinned, unlike the pages above, and it cannot be: `__at` is only sound for a variable one
+   translation unit touches. With the annotation on the definition **and** the header's `extern` -
+   which SDCC requires, the mismatched pair fails to compile - the defining module gets the absolute
+   address and every other module gets a linker-assigned one. Measured on this port: the screens
+   drew "HEALTH 20" truthfully from the linker's copy at $C470 while the pinned page $CA00 stayed
+   all fill, and no write to $CA00 happened in 30 frames from boot. Two objects, one of them real.
+   So the state lives where the linker puts it, and `probe.game_addr` is where a manifest reads it:
+   the address is published, not asserted. */
+game_state_t game;
 
 /* The layout report, pinned where the emulator checks read it. The offsets come off the state the
    game is played through - the subtraction `offsetof` is defined with - and the sizes are the
@@ -44,10 +52,6 @@ GB_AT(GAME_RAM) game_state_t game;
 
    Annotated here, and on ui.h's `extern`, with the same address: the `shadow_oam` pattern. */
 GB_AT(PROBE_RAM) layout_probe_t probe;
-
-/* The frame's sprite bytes, on a page of their own, page aligned for the DMA's page latch. See
-   gb_layout.h for why the runtime's $C100 shadow is not the source. */
-GB_AT(OAM_SRC_RAM) uint8_t oam_src[OAM_SRC_BYTES];
 
 static uint16_t field_offset(const uint8_t *field)
 {
@@ -88,7 +92,7 @@ void ui_probe_report(void)
         probe.map_ram = MAP_RAM;
         probe.map_bytes = MAP_RAM_BYTES;
         probe.oam_shadow = OAM_SHADOW_RAM;
-        probe.oam_src_addr = OAM_SRC_RAM;
+        probe.oam_src_addr = (uint16_t)staged_oam;
         /* The compiler's own answer for where the pinned objects ended up. A placement annotation
            it ignored leaves the object in .bss and nothing in the object file says so; this does. */
         probe.game_addr = (uint16_t)&game;
@@ -102,27 +106,132 @@ void ui_probe_report(void)
 
 void ui_oam_dma_flush(void)
 {
-    const uint8_t *staged = screen_oam();
-    uint8_t i;
-    /* RAM to RAM, at any time; the DMA itself is the part that wants a vblank. The source is the
-       port's own page (gb_layout.h: OAM_SRC_RAM), not the runtime's `shadow_oam`: that one is an
-       absolute object at $C100 with SDCC's `.bss` allocated across the page, so copying 160 sprite
-       bytes into it writes the frame's sprite table over the linker's variables - which is how the
-       screens' "a snapshot exists" flag came back 0 sixty times a second and every frame repainted.
-       Page alignment is the DMA's requirement: it latches only the page byte of the source. */
-    for (i = 0; i < 160u; i++) {
-        oam_src[i] = staged[i];
+    /* One instruction: start the DMA from the page the screens wrote their sprites into.
+
+       There is no staging copy, and that is the point. The DMA latches only the **page** of its
+       source, so `staged_oam` (screen.c) is pinned page-aligned at OAM_SRC_RAM and the screens
+       draw the frame's four cursor sprites and card sprites straight into it. A separate buffer
+       would cost a 160-byte copy through a generic pointer - about 5 000 cycles, the same order as
+       the whole 7 296-cycle blanking window - and the window is the only time an OAM DMA and a VRAM
+       write are honoured. Spending it on a copy is how the map upload ended up in the frame's
+       rendering period, where the PPU dropped its bytes.
+
+       The source is the port's page, not the runtime's `shadow_oam`: that one is an absolute object
+       at $C100 with SDCC's `.bss` allocated across the page, so 160 sprite bytes written into it
+       overwrite the linker's variables - which is how the screens' "a snapshot exists" flag came
+       back 0 sixty times a second and every frame repainted. */
+    oam_dma_copy(staged_oam);
+#ifdef __SDCC
+    /* Mode 0 (hblank) and 1 (vblank) are the modes in which OAM is accessible; 2 and 3 are the
+       PPU reading it, and a DMA started there is the sprite table being written under the PPU.
+       Recorded on the frame, because the fix is a timing budget and a budget needs a meter. */
+    probe.dma_mode = gb_ppu_mode();
+    if (probe.dma_mode >= 2u) {
+        probe.dma_illegal = (uint16_t)(probe.dma_illegal + 1u);
     }
-    oam_dma_copy(oam_src);
+#endif
+}
+
+uint8_t gb_scanline(void)
+{
+    return LY;
+}
+
+uint8_t gb_ppu_mode(void)
+{
+    return (uint8_t)(STAT & 3u);
 }
 
 #define VRAM_TILE_BLOCK 0x8000u /* LCDC bit 4 set: tiles 0..255, the block the sprites share */
 #define VRAM_MAP_BASE 0x9C00u   /* LCDC bit 3 set: the 32x32 map the BG scans */
 
+/* The row copy, in assembly, because the blanking window is a cycle budget and SDCC's codegen for
+   a C byte copy does not fit it.
+
+   What SDCC builds for `*d++ = *s++` (`ldhl sp,8 / ld a,(hl+) / ld e,a / ld d,(hl) / ld a,(bc)
+   / inc bc / ld (de),a / inc de`, the disassembly at $669) keeps the source and destination in
+   **stack slots**, and measures **228 cycles a byte** on the running ROM: one 20-byte map row is
+   4 560 cycles, which is the entire 10-line window, so a row can never be written and nothing
+   else can be. The loop below is `ld a,(de) / inc de / ld (hl),a / inc hl / dec b / jr nz`,
+   42 cycles a byte: a row is 840 cycles, 1.8 scanlines, and two of them fit the window with room
+   for the sprite DMA.
+
+   The source and destination cross the seam as plain 16-bit globals because the routine owns
+   DE and HL: `__asm` blocks are opaque to the compiler, so anything it clobbers has to be
+   saved by hand (push/pop), and the arguments have to be reachable by a name the assembler
+   knows - a `static` C variable gets a mangled one, so they are file-scope globals, one byte
+   each, because sdasgb will not do arithmetic on a symbol inside an addressing mode, and its
+   immediates are written `#20`. */
+uint8_t vram_copy_src_lo;
+uint8_t vram_copy_src_hi;
+uint8_t vram_copy_dst_lo;
+uint8_t vram_copy_dst_hi;
+
+#ifdef __SDCC
+void vram_copy_row_asm(void) __naked
+{
+    __asm
+    ; de = source, hl = destination, b = the byte count. The three registers the C caller may be
+    ; using are restored on the way out; a naked function has no prologue to do it.
+        push   de
+        push   hl
+        push   bc
+        ; The pair goes in a byte at a time: `ld de,(addr)` is not an instruction on the LR35902,
+        ; and `ld a,(sym + 1)` is not addressing sdasgb accepts - hence the four byte-sized globals.
+        ld     a, (_vram_copy_src_lo)
+        ld     e, a
+        ld     a, (_vram_copy_src_hi)
+        ld     d, a
+        ld     a, (_vram_copy_dst_lo)
+        ld     l, a
+        ld     a, (_vram_copy_dst_hi)
+        ld     h, a
+        ld     b, #20
+    _vram_copy_row_loop:
+        ld     a, (de)
+        inc    de
+        ld     (hl), a
+        inc    hl
+        dec    b
+        jr     nz, _vram_copy_row_loop
+        pop    bc
+        pop    hl
+        pop    de
+        ret
+    __endasm;
+}
+#endif
+
 void vram_write_map_row(uint8_t row, const uint8_t *tiles)
 {
+#ifdef __SDCC
+    uint16_t src;
+    uint16_t dst;
+# ifdef GB_PROBE_COPY_LY /* off: measured to cost more than the window it measures (see screen.c) */
+    ((layout_probe_t *)(uint16_t)PROBE_RAM)->copy_entry_ly = gb_scanline();
+# endif
+    /* The address goes into a local **once**. Writing the same expression into two byte-sized
+       globals - `(BASE + row * COLS) & 0xFF` and `(BASE + row * COLS) >> 8` - is what SDCC sm83
+       broke: it emits `ld hl,$C173` for the first store's address, then reuses that hl as the
+       value for the second, and computes the high byte of `0x73 << 5` - $0E - so row 0's
+       destination came out $AA00, a write into the tile block's mirror. The screen came out
+       blank, the frame reported a clean 20-byte upload inside vblank, and no write ever reached
+       $9C00. A local, spelled once, gives the register allocator nothing to fold. */
+    src = (uint16_t)tiles;
+    dst = (uint16_t)(VRAM_MAP_BASE + (uint16_t)row * GB_MAP_COLS);
+    vram_copy_src_lo = (uint8_t)src;
+    vram_copy_src_hi = (uint8_t)(src >> 8);
+    vram_copy_dst_lo = (uint8_t)dst;
+    vram_copy_dst_hi = (uint8_t)(dst >> 8);
+    vram_copy_row_asm();
+# ifdef GB_PROBE_COPY_LY
+    ((layout_probe_t *)(uint16_t)PROBE_RAM)->copy_exit_ly = gb_scanline();
+# endif
+#else
     memcpy_vram((void *)(uint16_t)(VRAM_MAP_BASE + (uint16_t)row * GB_MAP_COLS), tiles, GB_COLS);
+#endif
 }
+
 
 void vram_write_tiles(uint16_t first_tile, const uint8_t *data, uint16_t n)
 {
@@ -190,8 +299,25 @@ void sfx_play(uint8_t effect)
 
 /* ── the loop ──────────────────────────────────────────────────────────────────────── */
 
+/* The probe's page is pinned, so the crt0's .bss clear does not reach it: on power-up every byte of
+   it is WRAM's fill (measured: 0xFF), and the counters the frame loop *increments* - `map_dropped`,
+   `dma_illegal`, `map_requeued` - accumulated from the fill and reported 32 767 and 65 535 for a run
+   with nothing dropped. Fields the program assigns are truthful, which is what made the page look
+   sound. So the page is cleared here, once, at boot: the program owns every byte it reads back. */
+static void probe_clear(void)
+{
+#ifdef __SDCC
+    uint8_t *bytes = (uint8_t *)(uint16_t)PROBE_RAM;
+    uint16_t i;
+    for (i = 0u; i < (uint16_t)sizeof(layout_probe_t); i++) {
+        bytes[i] = 0u;
+    }
+#endif
+}
+
 void ui_run(void)
 {
+    probe_clear();
     play_boot(&game);
     for (;;) {
         /* The loop is frame-synchronized by screen_flush(), which waits for a vblank before it

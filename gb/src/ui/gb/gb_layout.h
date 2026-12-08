@@ -9,31 +9,57 @@
    screen drawn over the game's state.
 
    And the linker is a second owner of the same RAM, which is the part that took a breakpoint to
-   find: SDCC's `.bss` starts at $C000 and the crt0 *clears* it at boot, so a pinned array that
-   sits inside the .bss extent is zeroed by the boot code and then scribbled by every static in the
-   program. The staged map sat at $C200 for exactly that reason: a write breakpoint on $C200 with
-   the value 0 hit at PC $DA7, in the crt0's .bss clear, and the map's tile numbers kept turning to
-   blanks between repaints. The build was clean, the screens rendered, and the layout above was a
-   description of a map the cartridge did not have.
+   find, and which the first version of this file got wrong. SDCC's `.bss` starts at $C000 and the
+   crt0 *clears* it at boot, so a pinned array inside the .bss extent is zeroed by the boot code and
+   then scribbled by every static in the program. The staged map sat at $C200 for exactly that
+   reason: a write breakpoint on $C200 with the value 0 hit at PC $DA7, in the crt0's .bss clear.
+   Moving the pages to $C600 and above stopped the boot clear - and the layout was still a
+   description of a memory the cartridge did not have, because the .bss does not stop at $C200.
 
-   So the pinned pages sit **above** the linker's data, and the boundary is measured, not assumed:
-   a write breakpoint on the map's first byte catches the boot clear when the pages are too low, and
-   stays silent where they are now.
+   The measured extent, read out of the probe: the screens' view pointer to the state reports
+   **$C9xx**, and the .bss base is $C171, so the linker's data runs from $C171 to about $C9FF -
+   straight through the page the map was pinned on. The map is 1 KB, so the collision was not one
+   byte: every uploaded row wrote 20 bytes of tile numbers into the state's and the screens' statics,
+   and their bytes into the map. What that looked like, decoded from a screenshot:
 
-     $C000-$C1FF  WRAM0: the linker's .data/.bss (the text buffers, the snapshot, the counters),
-                  cleared by the crt0 at boot
+      HEALTH 201/20 DECK 255      WEAPON -- TAKEN 255      POTION USEMUST FIGHT
+
+   with the probe publishing health 201, deck_length 255 and room_length 255 through the same pointer
+   the screens draw from. Every cell matched the art exactly, the map the PPU was drawing equalled
+   the staged map to the cell, `verified:true`, and the game was unplayable. The tell is that
+   `DECK 255` does not fit: the line asks for 23 columns of a 20-column screen, and `widest_line`
+   says 23.
+
+   So the pinned pages start at **$D000**: above the .bss's measured end with 1 KB of margin, and
+   below the stack (a breakpoint caught SP at $DFE7, so $DFE0 down belongs to it). The boundary stays
+   a measurement, not an assumption, and what measures it is the probe's state numbers against the
+   rules - a dealt game is health 20, deck_length 40, room_length 4 - beside the screenshot.
+
+     $C000-$C9FF  WRAM0: the linker's .data/.bss (the text buffers, the snapshot, the counters, the
+                  state), measured from $C171 to about $C9FF, cleared by the crt0 at boot
      $C100-$C19F  shadow_oam - the runtime's, page aligned for the DMA (gb_runtime.c). The linker's
                   .bss is allocated across this page, so nothing this port relies on may live here
-     $C600-$C9FF  the staged BG map: 32x32 tile numbers (screen.c)
-     $CA00-$CA4A  the game state (ui.c)
-     $CB00-$CBC9  the layout probe (ui.c): the layout as the compiler built it, and the frame's
-                   account - 202 bytes, the size the compiler measured, read back as `sizeof` at
-                   $CB00+2 and confirmed by the last field (`oam_src_addr`) landing at $CB00+200
-     $CE00-$CE9F  oam_src - the port's DMA source, page aligned and clear of the linker's data
+     $D000-$D09F  staged_oam - the port's DMA source: the sprite bytes the screens stage, page
+                  aligned for the DMA's page latch, and above the linker's data
+     $D100-$D1E7  the layout probe (ui.c): the layout as the compiler built it, and the frame's
+                  account - 231 bytes, the size the compiler measured, read back as `sizeof`
+     $D200-$D5FF  the staged BG map: 32x32 tile numbers (screen.c)
+     $D600-$DDFF  free
+     $DFE0-$DFFF  the stack
 
-   A scripted playthrough reads the state at GAME_RAM; a legal state there (full health, a full
-   deck, nothing engaged) is what proves the layout, and reading the map at MAP_RAM - the title's
-   tile numbers, not a page of zeros - is what proves the boot clear never reaches it.
+   The game state is **not** pinned, and that is deliberate: `__at` is sound only for a variable one
+   translation unit touches. Annotating the definition and the header's `extern` - SDCC makes the
+   pair match, so the annotation cannot be dropped from one of them - leaves the modules disagreeing
+   about where the object is: measured, the annotated definition reported $CA00 while the object the
+   program played sat at $C9xx, the pinned page stayed all fill, and a write breakpoint on it found
+   nothing in 30 frames from boot. Two objects, one of them real, and a manifest reading the dead
+   one. So the state lives where the linker puts it, inside the region above, and the probe
+   publishes the numbers a playthrough needs (`state_health` and its three neighbours), filled by
+   play.c through the pointer the screens draw from.
+
+   A scripted playthrough therefore asks the cartridge rather than the memory map: the probe's state
+   numbers are the state, the decoded screenshot is the screen, and the rules say what both have to
+   be.
 */
 
 #ifndef GB_LAYOUT_H
@@ -52,21 +78,23 @@
    "a snapshot exists" flag: the 160-byte sprite copy that runs every frame wrote 160 mostly-zero
    bytes over the top of it, the flag came back 0, every frame repainted the whole screen, and a pass
    cost about five emulated frames. The screenshots were perfect throughout. The port's DMA source is
-   OAM_SRC_RAM, a page clear of the linker's data, and the DMA register reads $ce. */
+   OAM_SRC_RAM, a page clear of the linker's data, and the DMA register reads $ce.
+
+   The page is the array the screens write their sprites into (`staged_oam`, screen.c), not a
+   staging buffer the frame copies into: the DMA latches only the source's page, and a 160-byte
+   copy through a generic pointer costs about as much as the whole blanking window, which is the
+   only window in which the transfer is honoured. */
 #define OAM_SHADOW_RAM 0xC100u
 
 /* The port's own OAM DMA source: 160 staged sprite bytes, page aligned for the DMA's page latch,
    and above everything the linker places. The probe reports this address; the emulator check reads
    the DMA register at $FF46 and expects the page to match. */
-#define OAM_SRC_RAM 0xCE00u
+#define OAM_SRC_RAM 0xD000u
 #define OAM_SRC_BYTES 160u
 
 /* The staged BG map: the 32x32 tile map the screens write and screen_flush uploads. */
-#define MAP_RAM 0xC600u
+#define MAP_RAM 0xD200u
 #define MAP_RAM_BYTES (32u * 32u)
-
-/* The game state: above the map, and above the linker's data, on a page of its own. */
-#define GAME_RAM 0xCA00u
 
 /* The state's byte offsets, as numbers, because the emulator checks read them as numbers.
 
@@ -130,7 +158,7 @@ _Static_assert(sizeof(game_status_t) == 1u, "SDCC's 8-bit ports make an enum one
    and the OAM DMAs it has done (the DMA count is the frame-rate proof - one per loop pass, so
    together they say how many emulated frames a pass costs), the tile bytes the last flush sent, the
    widest line ever drawn, how many frames repainted, and how many painted nothing. */
-#define PROBE_RAM 0xCB00u
+#define PROBE_RAM 0xD100u
 #define PROBE_MAGIC 0x5c4bu
 
 typedef struct {
@@ -159,13 +187,15 @@ typedef struct {
     uint8_t message[48];
     uint8_t snap_message[48];
     uint8_t row_dirty[18];
-    /* The addresses the code really uses, as it computes them. `MAP_RAM` and `GAME_RAM` in a
-       comment say where the layout wants an array; these say where the **linker put it**, because
-       a placement annotation SDCC chooses to ignore leaves no trace in the object (this build
-       emits no map file and no symbols, so there is nowhere else to look). A check that reads the
-       state at $CA00 is only a check on the state if $CA00 is where `game` is, and this is how to
-       know: the probe is filled by the same translation unit that owns the state, and a pointer
-       into it is the compiler's own answer. */
+    /* The addresses the code really uses, as it computes them. `MAP_RAM` and `PROBE_RAM` in a
+       comment say where the layout wants an array; these say where the object **is**, which is not
+       always the same page: a placement annotation SDCC chooses to ignore leaves no trace in the
+       object, and this build emits no map file and no symbols, so there is nowhere else to look.
+       A check that reads the map at MAP_RAM is only a check on the map if that is where
+       `screen_map_tiles` is, and this is how to know - the probe is filled by the module that owns
+       each pinned array, and a pointer into it is the compiler's own answer. `game_addr` is the
+       state's address, which the layout does not pin: play.c plays through the pointer ui.c hands
+       it, so the address is published, not asserted. */
     uint16_t game_addr;
     uint16_t probe_addr;
     uint16_t map_addr;
@@ -187,6 +217,66 @@ typedef struct {
     /* Where the frame's sprite bytes really go, as the code computes it. The DMA register at $FF46
        reads this page; a mismatch is the .bss overlap coming back. */
     uint16_t oam_src_addr;
+    /* The scanlines the map upload ran on, and how many frames ran past the blanking.
+
+       A write to VRAM is honoured only while the PPU is not reading it, and the PPU reads it
+       for the whole frame except LY 144..159. So "the copy happens after `wait_vblank()`" is
+       not a fact about the hardware - the fact is whether the copy **finishes** before LY
+       leaves 159. `wait_vblank()` arrives at 144 with 7 296 cycles of blanking; the OAM DMA
+       takes 646 of them, halting the CPU for about 570; a row of the map is 20 bytes. These
+       three fields say, every frame, which scanlines the map bytes went out on, and count the
+       frames whose last byte went out on a scanline that is not blanking.
+
+       `map_end_mode` is the hardware's own answer: STAT bits 1..0 are 0 in hblank, 1 in vblank,
+       2 when the PPU is finding pixels and 3 when it is transferring them, and a write to VRAM
+       is honoured only in 0 and 1. `map_dropped` counts the frames whose last map byte went out
+       in mode 2 or 3 - the frame drew the screen with holes in it - and `dma_mode`/`dma_illegal`
+       do the same for the sprite DMA, which is forbidden in 2 and 3.
+
+       This is the field to read for a screen with letters missing while everything else is
+       green. It was: the map upload ran from LY 61 to LY 82, in the middle of the frame's
+       rendering, and the PPU threw away the bytes it was not listening to. The tiles in VRAM
+       were correct, `frame({op:'verify'})` was true, and the staged map in WRAM read back
+       exactly right, so nothing in the build could see it. Now the frame records it. */
+    uint8_t map_start_ly;
+    uint8_t map_end_ly;
+    uint8_t map_end_mode;
+    uint8_t dma_mode;
+    uint16_t map_dropped;
+    uint16_t dma_illegal;
+    /* LY just before each of the frame's map row writes, up to eight of them: a budget that stops
+       fitting says which row ran out of the window. */
+    uint8_t row_ly[8];
+    /* Where the window goes: LY when the flush arrives, LY when the shim is handed the row (so the
+       screens' own work and the address arithmetic are separated from the copy), and LY when the
+       copy returns. */
+    uint8_t flush_entry_ly;
+    uint8_t copy_entry_ly;
+    uint8_t copy_exit_ly;
+    /* Rows put back on the dirty list because the PPU was not listening. A byte it discards is not
+       an error the port can survive silently - it is a letter missing off the screen for the rest of
+       the game, because the screens clear their dirty flag when they send a row. So the frame that
+       loses bytes re-queues them, and this counts the re-queues: bytes that had to be sent twice. */
+    uint16_t map_requeued;
+
+    /* What the engine built, published where the emulator can read it. The screens draw the state
+       through a pointer play.c holds; the emulator's `system_ram` mirror of that page is one of the
+       reads this core will not answer (below, "what the core will not read back"), so the numbers a
+       scripted playthrough needs are published here instead - by play.c, the module that creates the
+       game, through the same pointer the screens draw from. A screen that reads "HEALTH 201" while
+       this reads 20 is the drawing path reading somewhere else: that is what these four are for, and
+       measured on this port it caught exactly that (the HUD drawing 201 for a state at 20). */
+    uint16_t state_health;       /* g->player.health, as the engine left it */
+    uint16_t state_deck_length;  /* g->deck_length */
+    uint16_t state_room_length;  /* g->room_length */
+    uint16_t state_seed;         /* the seed's low 16 bits the game was dealt from */
+    uint16_t state_deck_sum;     /* the sum of the live deck's card ids: a dealt deck of 44 cards is
+                                    946 (0+1+..+43), an untouched one is 44 copies of whatever WRAM
+                                    came up with - which is how a scripted playthrough tells a dealt
+                                    game from a page that was never written */
+    uint16_t state_status;       /* game_status_t: 0 in progress, 1 won, 2 lost */
+    uint16_t state_attached;     /* player.attached_count */
+    uint16_t state_engaged;      /* engaged_count */
 } layout_probe_t;
 
 /* SDCC's placement annotation, and nothing, on a host build: the suites compile these same
@@ -201,10 +291,11 @@ typedef struct {
    object.** A `static` pinned array compiles, links, and lands in the module's .bss at the linker's
    address, which is the page the state is pinned on - so the staged map wrote tile numbers over the
    player's health, the screens looked fine, and `$C700` read tile numbers. Every array pinned here
-   therefore has external linkage and a name that says who owns it (`game`, `screen_map_tiles`,
-   `shadow_oam`). A pinned array's placement is a link-time fact, so no assert in this file can see
-   it: the emulator check is what reads the tile numbers at MAP_RAM and the state at GAME_RAM, and
-   that is the gate that keeps this honest. */
+   therefore has external linkage and a name that says who owns it (`screen_map_tiles`,
+   `staged_oam`, `shadow_oam`). A pinned array's placement is a link-time fact, so no assert in this
+   file can see it: the emulator checks are what keep this honest - the tile numbers at MAP_RAM
+   equal to what the PPU is drawing, the probe's own address equal to PROBE_RAM, and the state's
+   published numbers equal to what the rules say a dealt game is. */
 #if defined(__SDCC)
 #define GB_AT(address) __at(address)
 #else
@@ -217,13 +308,20 @@ typedef struct {
    link-time facts, invisible to an assert, and each of those three was found by reading the
    cartridge. The probe is the check for those; these are the guard rail. */
 _Static_assert(MAP_RAM > OAM_SHADOW_RAM + 160u, "the map is clear of the runtime's shadow page");
-_Static_assert(GAME_RAM >= MAP_RAM + MAP_RAM_BYTES, "the state starts above the map");
-_Static_assert(GAME_RAM + sizeof(game_state_t) <= PROBE_RAM, "the state ends before the probe starts");
-_Static_assert(PROBE_RAM + sizeof(layout_probe_t) <= OAM_SRC_RAM,
-               "the probe ends below the DMA source's page");
-_Static_assert(OAM_SRC_RAM + OAM_SRC_BYTES <= 0xD000u, "the DMA source stays inside WRAM");
+_Static_assert(PROBE_RAM >= OAM_SRC_RAM + OAM_SRC_BYTES, "the probe starts above the DMA source page");
+_Static_assert(MAP_RAM >= PROBE_RAM + sizeof(layout_probe_t), "the map starts above the probe");
+_Static_assert(OAM_SRC_RAM + OAM_SRC_BYTES <= PROBE_RAM,
+               "the DMA source page ends below the probe");
+_Static_assert(MAP_RAM + MAP_RAM_BYTES <= 0xE000u, "the pinned block stays inside WRAM, below the echo");
+/* The DMA's source page is the array the screens write their sprites into, so the frame's sprite
+   bytes need no copy at all: 160 bytes through a generic pointer costs more than the whole
+   blanking window allows, and the window is where VRAM and OAM writes are honoured. */
+_Static_assert(OAM_SRC_BYTES >= 160u, "the DMA source page holds a whole sprite table");
 _Static_assert((OAM_SRC_RAM & 0xFFu) == 0u, "the DMA source is page aligned, as the DMA's latch needs");
 _Static_assert((MAP_RAM & 0xFFu) == 0u, "the map is page aligned, so its end is knowable");
-_Static_assert((GAME_RAM & 0xFFu) == 0u, "the state is page aligned, so its end is knowable");
+_Static_assert(OAM_SRC_RAM >= 0xD000u,
+               "every pinned page is above the linker's .bss, whose measured end is about $C9FF: a "
+               "pinned page inside that region belongs to the linker, and the map's row uploads "
+               "write tile numbers straight through whatever the linker placed there");
 
 #endif /* GB_LAYOUT_H */

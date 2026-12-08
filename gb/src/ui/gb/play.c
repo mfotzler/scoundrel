@@ -10,6 +10,7 @@
 
 #include "assets/art.h"
 #include "src/game/cards.h"
+#include "src/ui/gb/gb_layout.h"
 #include "src/ui/gb/gb_shim.h"
 #include "src/ui/gb/screen.h"
 
@@ -255,10 +256,37 @@ void play_pad(uint8_t pad)
     handle_input(pressed);
 }
 
+/* The state's numbers, published for the emulator (gb_layout.h: `state_health` and its three
+   neighbours). The core will not read back the state's page, so a scripted playthrough has nowhere
+   else to ask what the engine built - and the drawing path reads the state through the same pointer
+   this reads, so the pair "what the screen says" and "what the probe says" is what shows a drawing
+   path reading somewhere else. Measured on this port: the HUD decoded as HEALTH 201 / TAKEN 255,
+   which is the reason these four exist. */
+static void publish_state(void)
+{
+#ifdef __SDCC
+    layout_probe_t *pp = (layout_probe_t *)(uint16_t)PROBE_RAM;
+    uint16_t sum = 0u;
+    uint8_t i;
+    for (i = 0; i < g->deck_length; i++) {
+        sum = (uint16_t)(sum + g->deck[i]);
+    }
+    pp->state_health = g->player.health;
+    pp->state_deck_length = g->deck_length;
+    pp->state_room_length = g->room_length;
+    pp->state_seed = seed_shown;
+    pp->state_deck_sum = sum;
+    pp->state_status = g->status;
+    pp->state_attached = g->player.attached_count;
+    pp->state_engaged = g->engaged_count;
+#endif
+}
+
 void play_frame(void)
 {
     screen_redraw(g, 0);
     screen_flush();
+    publish_state();
     frame++;
 }
 

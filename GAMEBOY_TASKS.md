@@ -237,7 +237,10 @@ checks, 878 shared-scenario checks, 159 mutants all killed, 5 luna manifests pla
 ## Phase 7 — the record
 
 What the gates answered, on this branch, in one place. Every number here is a run's output, not an
-estimate.
+estimate. **Build-stamped:** these are the measurements of the first complete build, the one with
+`ROWS_PER_FLUSH 8`, the DMA source at `$CE00`, the map pinned at `$C600` and the state read out of
+`$CA00`. Phase 8 measured the current ROM and corrected the rows that no longer hold; the two tables
+are the same gates on two cartridges.
 
 | Gate                                                                 | Result                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -266,6 +269,69 @@ estimate.
 The engine's hashes, as `sync-test` prints them, are the port's claim to be one rules module in two
 cartridges; the 159 mutants are the claim that the tests can see it.
 
+## Phase 8 — the screen the PPU draws, and the state under it
+
+A player's report: "half the letters do not render". `SCOUNDREL` drew as `S OU DR L`. This phase is
+that fix, the gate that sees it, and the two layout lies it uncovered.
+
+- [x] Root-cause the missing glyphs. (Done. The tile block in VRAM was right, the staged map in WRAM
+      read back perfectly, and the map bytes the PPU was drawing were not: the flush ran outside the
+      PPU's blanking window, and a VRAM write in STAT mode 2/3 is discarded. `memcpy_vram`'s residual
+      `while (n)` loop was the second half — it wrote two bytes and skipped one.)
+- [x] Get every glyph on screen, and prove it. (Done: the row budget is 1, the row copy is assembly,
+      and `gb/tools/screen_text.mjs` decodes a screenshot back into tiles and text — the title, the
+      room's HUD, the card faces, the legend, with no cell unmatched.)
+- [x] Make the gate see it. (Done: 16 emulator checks, of which the map-equality, LY/STAT, decoded-text
+      and probe-state checks each fail on the broken builds, loudly.)
+- [x] The layout contract, measured rather than assumed. (Done: the pinned pages moved to `$D000`/
+      `$D100`/`$D200` above the `.bss`, whose measured extent is `$C171..$C9FF`.)
+- [ ] The state the cartridge plays. (Not done: it was never dealt. The record and the hypothesis are
+      below, and `state_deck_sum == 946` is the check that says when it is fixed.)
+
+### The record
+
+| Gate                                      | Result on the current ROM (`83d6fff0…`, 32 768 bytes)                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `make -C gb/test test`                    | rules **153 580**, screens **487** (the row budget now shared with `screen.h`, a streamed repaint proving it converges, the widest-line bound, the HUD spelled from the state's fields), scenarios **878**, engine sync **8 files**                                                                                                                                                                                |
+| `node gb/tools/mutate.mjs`                | **159 mutants: 159 killed, 0 survived, 0 unapplied**; the tree unchanged by the run                                                                                                                                                                                                                                                                                                                                |
+| `python3 gb/tools/check_art.py`           | `ART OK: 114/256 tiles with ink`, every sprite tile below 128, every literal drawable                                                                                                                                                                                                                                                                                                                              |
+| `node gb/tools/gb_rom.mjs`                | manifest + **16** emulator checks, one of them `FAILING` (the state), then `patch_title.mjs --check`: **ok**, header checksum `0x04`, global `0x0b6b`                                                                                                                                                                                                                                                              |
+| the link, twice, to two paths             | identical bytes both times: `033791c1b7725b3f…` unpatched; the patched ROM in the tree `83d6fff006aaedf0…`                                                                                                                                                                                                                                                                                                         |
+| the layout probe at `$D100` (239 bytes)   | magic `0x5C4B`, state **75**, `game_status_t` **1**, offsets `0,1,2,15,16,20,21,65,66,67,69,70,71,74`, probe `$D100`, map `$D200`, `staged_oam` `$D000`, `game` `$C171` — the DMA register reads **`$D0`**. The page is zeroed at boot: pinned pages are outside the crt0's clear, and the incremented counters were reading 32 767/65 535 out of WRAM fill                                                        |
+| VRAM map vs staged map                    | **0 cells** of difference at the title, in the room, after 200 presses, and after 400 idle frames; **17 and 77** mid-stream, which is the rows on their way. On the pre-fix build the same comparison measured **47 to 284** cells of a settled screen the PPU was not drawing                                                                                                                                     |
+| the frame's blanking meters               | `map_start_ly 146 → map_end_ly 151`, `map_end_mode 1`, `dma_mode 1`; over 400 idle frames `map_dropped`, `map_requeued`, `dma_illegal` and `paints` each grew by **0**. A row costs **7 scanlines** in assembly, 10 (the whole window) in SDCC C, at 228 cycles a byte                                                                                                                                             |
+| an idle screen                            | 400 frames, `idle_frames` +400, `paints` +0, `map_flush_bytes` 0, one OAM DMA per frame                                                                                                                                                                                                                                                                                                                            |
+| a scripted run                            | 200 presses (10-frame holds — an edge takes the core 7 to 10 frames), **94 paints**, the frame counter alive to 3 373 frames, `verified:true`, the message line changing (`YOU CANNOT DO THAT`, `TOO LATE TO AVOID`)                                                                                                                                                                                               |
+| `node gb/tools/screen_text.mjs`           | the title decodes as `SCOUNDREL`, `A CARD CRAWL`, `SEED 12345`, `HEARTS HEAL`, `DIAMONDS ARM YOU`, `PRESS START`; the room as `HEALTH`, `WEAPON`, `POTION`, `ENGAGED`, `A ENGAGE B AVOID`, `SEL WEAPON START NEW`, with the card corners (12..15) and rank/suit glyphs. **Every cell matches an art tile**                                                                                                         |
+| `frame({op:'timing'})`                    | 300 frames: **0.163 ms mean**, 0.129 min, 0.179 p95, 0.203 p99, 0.445 max; `contention.exclusive:true`; `gpuMs` "this gb core renders on the CPU"                                                                                                                                                                                                                                                                  |
+| `frame({op:'flash'})`                     | 900 frames at `flash:{minMotion:0.00005}`: `verdict:'ok'`, `checkOk:true`, 0 flashes, 0 fields, no flicker, rise 0.095, motion 0.00011; its 8 Hz control fails as it must. At the default 0.0005 the same run reports "the frames hardly change (0.00014 a frame): this run proves nothing" — true of a screen that paints one row a frame, so the bound is part of the check                                      |
+| the widest line                           | **23 columns**, of a 20-column screen: `HEALTH 201/20 DECK 255`. The tail is not drawn, and the number is the state below talking. The host suite asserts the bound ≤ 20 on the mock, where a corrupt state cannot be produced                                                                                                                                                                                     |
+| the state the cartridge plays             | **FAILING.** `state_health` 201, `state_deck_length` 255, `state_room_length` 255, `state_deck_sum` 60 890 (44 bytes of `0xFF`), `state_status` 255, `state_attached` 255, `state_engaged` 255 — an undealt page. The host suite, same code and seed, prints `HEALTH 20/20 DECK 40`                                                                                                                                |
+| writes to the state's page                | none. A write breakpoint on `$C171` — the address the probe publishes for `game` — finds nothing over 80 frames from a START press, while the press demonstrably runs `new_game()`: `state_seed` 18 594 → 1 297 → 47 453 per press, `paints` advancing, the message line changing. The bytes read as code-page values (`0xC9` = `ret`, `0xFF` padding) and never change: a pointer aimed at ROM explains all of it |
+| what works of the engine on the cartridge | the predicates — one pointer argument — answer the buttons, and the messages name the rules. `create_game(game_state_t *g, uint32_t seed)` is the one engine entry with a pointer **and** a 32-bit argument, and it is the one whose effect never arrives. The next session starts there; the check is `state_deck_sum == 946` (0+1+…+43), plus a write breakpoint on the state's page that hits                   |
+
+### What this phase corrected in Phase 7's record
+
+The layout probe's page, the map's page, the DMA source page, the state's page, the row budget, the
+idle-frame counts, the flash bounds, the ROM's hashes and the frame cost are all Phase 8 numbers now;
+`gb/README.md` and `gb/tools/gb_rom.mjs` carry the current ones. Three Phase 7 rows are withdrawn
+outright, because the reads they rest on are reads the core does not answer:
+
+- "START deals a real game, read out of the state at `$CA00`: health 20, deck length 40". The page is
+  not the state's, and never was: `__at` on a definition and an `extern` gives the modules two
+  objects, and `$CA00` stayed all fill with no write in 30 frames from boot. The state's numbers are
+  published by the program, and they read 201 — which is why Phase 7 could report a legal state and
+  a player could see `HEALTH 201`.
+- "A room plays: 17/1/3/40/0/0/-192, then 20/2/2/40/…, health 0 sets status 2 (`GAME_LOST`)". Same
+  read, so same verdict: not a measurement of the state. A scripted run on the current ROM answers
+  its input (paints, messages) and never reaches the end screen, so the end screen's wording is
+  pinned by the host suite and not claimed from the cartridge.
+- "`verified:true` … at the end screen". The current ROM's scripted run does not reach it.
+
+The Phase 7 numbers that are read back from the cartridge through the probe, the DMA register, OAM
+and screenshots — the cursor's four sprites, one DMA per frame, an idle frame painting nothing, the
+mutation gate, the suites — stand.
+
 ## Known, and open
 
 - **A seed prints as a signed number.** The end screen draws `SEED -5585` where the title drew
@@ -277,13 +343,21 @@ cartridges; the 159 mutants are the claim that the tests can see it.
   is carried by the probe instead: 112 functions and 10 179 bytes are recorded by a function scan, and
   no check names a routine. A toolchain that emitted `.sym` would let the GB gate assert like the SNES
   port's `sym2luna.py` does.
-- **The core's readback is limited, and the gate is written around it.** Its VRAM window reads the
-  map back scrambled and shows no change across frames that visibly changed. Its WRAM window reads
-  the state's **scalars** truthfully (`health`, `deck_length`, `status`, `score` — the numbers the
-  rules assert) and its **card arrays** as values outside the card range, stably. A read of the map
-  page taken a frame after a screen change can return the page mid-repaint (blanks where
-  `HEALTH 20/20 DECK 40` is on screen), and a `breakpoint({on:'write'})` search steps the emulator
-  from boot, so the session's state after one is not the state the run left. So every ROM-side claim
-  comes from `frame({op:'verify'})`, a screenshot, the tile numbers at `$C600` read in the call that
-  reaches the screen, the state's scalar fields at `$CA00`, or the probe at `$CB00` — and the probe
-  is the only channel for "is the game painting?", because nothing else will answer it.
+- **The cartridge plays a state that was never dealt** (Phase 8). The screens render, and render
+  `HEALTH 201/20 DECK 255`, `TAKEN 255`; the probe — read through the pointer the screens draw from —
+  agrees, and no write reaches the page the probe publishes for `game`. The host suite, same code and
+  seed, prints `HEALTH 20/20 DECK 40`. The gate that sees it is the probe's `state_deck_sum` (946 for
+  a dealt deck) beside the decoded screenshot; the diagnosis (a pointer reaching `create_game`
+  mangled, the only engine entry with a pointer and a 32-bit argument) is unproven and is the next
+  session's first move. Until it is fixed, the Game Boy port is **not playable**, and Phase 7's
+  "Playable game: Yes" is withdrawn.
+- **The core's readback is limited, and the gate is written around it.** The pinned pages read back
+  truthfully — the probe at `$D100`, the staged map at `$D200` (cell for cell equal to the map in
+  VRAM), the sprite page at `$D000`. The state's page does not: it reads as fill with stable
+  out-of-range card ids, so the state's numbers are published by the program, never read out of WRAM.
+  A map-page read taken mid-stream shows the rows on their way (17 to 77 cells), so the gate reads it
+  after the frames settle; a `breakpoint({op:'write'})` search steps the emulator, so a press has to
+  be held into the window it steps; and an input edge takes the core 7 to 10 frames, so a scripted
+  run holds each press 10. Every ROM-side claim comes from the probe, a decoded screenshot, the DMA
+  register, OAM, VRAM, `frame({op:'verify'})` — and the probe is the only channel for "is the game
+  painting?", because nothing else will answer it.

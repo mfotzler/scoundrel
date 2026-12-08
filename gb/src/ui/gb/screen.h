@@ -20,6 +20,32 @@
 #include "src/ui/gb/gb_layout.h" /* GB_AT and MAP_RAM, for the staged map's declaration */
 
 /* The visible window is 20x18 tiles; the map is 32x32 and only that corner is ever uploaded. */
+/* The map upload's per-frame row budget: **one row**, in the unit the hardware settles this -
+   the scanline. LY 144..153 is the window a write to VRAM is honoured in (10 lines a frame); a
+   write that reaches mode 2 (the PPU finding pixels) or mode 3 (transferring them) is discarded,
+   not delayed. Everything below is measured off the probe, in lines.
+
+   What a frame spends the window on, from `flush_entry_ly`, `row_ly` and `map_end_ly`:
+     - arriving: the flush runs at LY 146, with 8 lines left;
+     - the sprite DMA: 1 line (its HRAM stub plus the 646-cycle transfer);
+     - a 20-byte map row: **7 lines**, in assembly, at the tightest loop the LR35902 has
+       (`ld a,(de) / inc de / ld (hl),a / inc hl / dec b / jr nz`, 42 cycles a byte in the
+       datasheet's numbers - the core gives the CPU about a third of the window per byte, which
+       is why this is measured in lines and not argued from cycle counts).
+
+   So one row (7) + the DMA (1) + arriving (2) = 10, and two rows puts the second row's first
+   store at LY 0, mid-frame, mode 2: measured 47 to 284 cells of the screen not drawn, on a build
+   that was clean, `verified:true`, and whose WRAM map mirror read back perfectly. That is the
+   user-visible defect - "SCOUNDREL" drawing as "S OU DR L" - and the budget is what fixes it.
+
+   One row a frame paints a whole screen in eighteen frames, 300 ms; a cursor move, a HUD number
+   and a message line are one row, so they land in one frame. `map_dropped` counts frames whose
+   last write landed in mode 2/3; those frames put their rows back on the dirty list (bounded at
+   four attempts, so a budget that stops fitting cannot livelock the frame loop: measured at 400
+   dropped and 800 re-queued frames in a 400-frame idle stretch before the cap). The check that
+   settles the question is the emulator gate's `the map the PPU is drawing is the map the screens staged`: 0 cells of difference. */
+#define ROWS_PER_FLUSH 1u
+
 #define GB_COLS 20u
 #define GB_ROWS 18u
 #define GB_SCREEN_PX_W (GB_COLS * 8u)  /* the visible screen, in pixels: the map's visible corner */
@@ -97,6 +123,11 @@ const char *screen_message(void);
    The layout probe reports the address the code uses, which is how the emulator check knows the
    pin took. */
 extern GB_AT(MAP_RAM) uint8_t screen_map_tiles[MAP_RAM_BYTES];
+
+/* The frame's sprite bytes, pinned to the OAM DMA's source page (OAM_SRC_RAM), with the same
+   annotation and size as the definition in screen.c - the `shadow_oam` pairing rule. The DMA reads
+   this page directly, so the frame has no sprite copy to fit into the blanking window. */
+extern GB_AT(OAM_SRC_RAM) uint8_t staged_oam[OAM_SRC_BYTES];
 const uint8_t *screen_map(void);   /* GB_MAP_COLS * GB_MAP_ROWS tile numbers, staged */
 const uint8_t *screen_oam(void);   /* 160 staged sprite bytes, 4 per sprite: Y X tile attr */
 uint16_t screen_map_bytes(void);   /* tile bytes VRAM took on the last flush (0 when idle) */

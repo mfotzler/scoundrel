@@ -12,7 +12,7 @@
      `screen_flush()`, which is inside a vblank. The recorder counts the bytes so a frame that
      redraws while the state is idle fails a test.
    - **The OAM DMA goes first.** The transfer halts the CPU for ~160 cycles, and it takes only
-     the source's address page, so it is issued from the port's page-aligned `oam_src` at $CE00
+     the source's address page, so it is issued from the port's page-aligned `staged_oam` at $D000
      (gb_layout.h) before any tile byte is written - and not from the runtime's shadow at $C100,
      whose page the linker's .bss is allocated across.
 */
@@ -37,6 +37,17 @@ uint8_t joypad_read(void);
 
 /* Sleep until the next vblank (the runtime arms the vblank IRQ, so this is a HALT). */
 void wait_vblank(void);
+
+/* LY, the scanline the PPU is on. 144..159 is blanking: the only window in which the PPU is not
+ * reading VRAM, and so the only window in which a write to VRAM is honoured. The screens read it
+ * across a map upload, and the layout probe carries the pair, because a write that lands outside
+ * it is dropped by the hardware and leaves no other trace. */
+uint8_t gb_scanline(void);
+
+/* STAT bits 1..0: 0 = hblank, 1 = vblank, 2 = the PPU finding pixels, 3 = the PPU transferring
+ * them. VRAM writes are honoured in 0 and 1 only, and an OAM DMA is legal in 0 and 1 only, so this
+ * is the register that says whether a transfer landed. */
+uint8_t gb_ppu_mode(void);
 
 /* DMA the 160-byte OAM shadow to $FE00, from the page-aligned buffer the runtime owns. */
 void ui_oam_dma_flush(void);

@@ -7,6 +7,7 @@
 #   ./gb/tools/gb.sh seed-probe  # what a seed changes, over the engine copy
 #   ./gb/tools/gb.sh mutation    # every wrong rule, through the gate (~10 min)
 #   ./gb/tools/gb.sh rom         # the build manifest the cartridge ROM is made from
+#   ./gb/tools/gb.sh shot SHOT   # a screenshot, decoded back into tiles and text (--expect TEXT)
 #   ./gb/tools/gb.sh clean
 #
 # Nothing here installs a compiler. The suites need a host cc, make, node and python3; SteamOS has
@@ -22,7 +23,7 @@ IMAGE=${IMAGE:-scoundrel-toolchain}
 RUNTIME=${RUNTIME:-$(command -v podman >/dev/null && echo podman || echo docker)}
 
 usage() {
-    sed -n '2,17p' "${BASH_SOURCE[0]}"
+    sed -n '2,18p' "${BASH_SOURCE[0]}"
     exit 1
 }
 
@@ -92,6 +93,12 @@ rom)
     if [ -f "$GB/scoundrel.gb" ]; then
         node "$GB/tools/patch_title.mjs" --check
     fi
+    ;;
+shot)
+    # A screenshot read as pictures. frame({op:'verify'}) counts pixels and is true for a screen
+    # whose letters are missing; the staged map reads back perfectly; the tiles in VRAM read back
+    # correctly. Matching every 8x8 cell against assets/art.h is the check that sees the holes.
+    node "$GB/tools/screen_text.mjs" "${@:2}"
     ;;
 clean)
     if command -v cc >/dev/null 2>&1; then

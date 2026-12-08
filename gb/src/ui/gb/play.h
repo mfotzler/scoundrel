@@ -19,9 +19,10 @@
 
 #include "src/game/game.h"
 
-/* Take the state to play with. The cartridge hands in the one pinned at GAME_RAM, $CA00 (ui.h); a
- * test hands in a plain struct. The pointer is the only way in: nothing here hardcodes an address,
- * which is what lets the suites run the same file on a host. */
+/* Take the state to play with. The cartridge hands in the one ui.c owns (ui.h: not pinned, and the
+ * probe publishes what it holds); a test hands in a plain struct. The pointer is the only way in:
+ * nothing here hardcodes an address, which is what lets the suites run the same file on a host, and
+ * is why the probe's state numbers are read through the pointer the screens draw from. */
 void play_boot(game_state_t *state);
 
 /* The pad as it is this frame, in the packed GB layout (gb_shim.h). Edges are detected here, so a

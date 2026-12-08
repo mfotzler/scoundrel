@@ -22,8 +22,8 @@
 #include "test.h"
 #include "test/mock/mock.h"
 
-/* screen.c's per-flush budget, restated here so the test catches it growing past a vblank. */
-#define ROWS_PER_FLUSH 8u
+/* The row budget comes from screen.h: the suite asserts against the port's number, not a copy of
+   it, which is how an "8 rows" comment outlived the 8-row budget by a whole build. */
 
 static game_state_t state;
 
@@ -124,8 +124,11 @@ static void test_frame_cost_is_bounded(void)
             worst = mock_map_bytes();
         }
     }
-    /* 8 rows of 20 columns is the most one vblank is asked to carry, and the map writes go inside
-       it. Past that a frame's screen arrives torn, which is the bug the budget is for. */
+    /* One row of 20 columns is the most one vblank is asked to carry, and the map writes go inside
+       it. Measured on the cartridge, in scanlines: arriving spends 2 of the window's 10, the sprite
+       DMA 1, and a row's 20-byte copy 7 - which is why the budget is one and not the 8 an earlier
+       version asked for: 8 rows put the last row's first store at LY 0, in the frame's own
+       rendering, where the PPU discards the bytes. */
     CHECK(worst <= (uint16_t)(ROWS_PER_FLUSH * GB_COLS));
 }
 
@@ -348,6 +351,88 @@ static void test_sprites_are_on_screen(void)
     }
 }
 
+/* The streamed repaint arrives. The flush carries ROWS_PER_FLUSH dirty rows a frame, so a screen
+   change is spread over frames, and the map the PPU scans has to catch up with the staged map and
+   then stay there: a row that is sent once and never re-sent is a hole in the screen for the rest
+   of the game. The cartridge's half of that is the re-queue and the ROM gate's 0-cells check; the
+   host half is here. */
+/* Text past column 20 is not drawn: the tail is simply gone. So a line that asks for more columns
+   than the screen has is a state whose numbers no longer fit the layout, and the meter is
+   `screen_widest`, which records the widest line the screens were ever asked to draw.
+
+   The cartridge is what earned this check. The staged map's page overlapped the linker's data, so
+   every uploaded row wrote 20 bytes of tile numbers through the game state; the state came out
+   health 201, deck_length 255, attached_count 255, and the HUD asked for a 23-column line
+   "HEALTH 201/20 DECK 255" and drew the first 20 of it. Every tile matched the art, the map the PPU
+   was drawing equalled the staged map cell for cell, `verified:true`, and the game was unplayable.
+   One number over a whole run is what names that class of breakage on the host, where the state
+   cannot be scribbled by a row upload. */
+static void test_no_line_asks_for_more_columns_than_there_are(void)
+{
+    uint8_t i;
+    start_game(4242u);
+    for (i = 0; i < 60u; i++) {
+        play_pad(i % 5u == 0u ? GB_PAD_A : (i % 5u == 1u ? GB_PAD_B : (i % 5u == 2u ? GB_PAD_SELECT : 0u)));
+        play_frame();
+        play_pad(0);
+        play_frame();
+    }
+    CHECK(screen_widest() <= GB_COLS);
+}
+
+/* And the HUD's numbers are the state's numbers, read off the map as glyphs: the screens read the
+   state through a pointer, the engine wrote the state, and the tiles on the map have to say the
+   same thing. A drawing path reading somewhere else shows up here, not only on a screenshot. */
+static void test_the_hud_says_what_the_state_holds(void)
+{
+    char want[40];
+    char tail[8];
+
+    start_game(77u);
+    snprintf(want, sizeof(want), "HEALTH %u/%u DECK %u", (unsigned)state.player.health, (unsigned)MAX_HEALTH,
+             (unsigned)state.deck_length);
+    CHECK_EQ(0, strcmp(mock_map_line(0), want));
+    snprintf(want, sizeof(want), "WEAPON -- TAKEN %u", (unsigned)state.player.attached_count);
+    CHECK_EQ(0, strncmp(mock_map_line(1), want, strlen(want)));
+    /* the tail of the line, as drawn: the mock pads a non-glyph cell with '.', so a short number
+       says so, and a long one runs into the next field's text */
+    snprintf(tail, sizeof(tail), "%s", mock_map_line(1) + strlen(want));
+    CHECK(tail[0] == '.' || (tail[0] >= '0' && tail[0] <= '9'));
+}
+
+static void test_a_repaint_streams_to_completion(void)
+{
+    uint8_t i;
+    uint8_t row;
+    uint8_t col;
+    const uint8_t *hw;
+    const uint8_t *staged;
+    uint16_t mismatched;
+
+    start_game(31u);
+    for (i = 0; i < (uint8_t)(GB_ROWS / ROWS_PER_FLUSH + 6u); i++) {
+        play_frame();
+    }
+    hw = mock_vram_map();
+    staged = screen_map_tiles;
+    mismatched = 0u;
+    for (row = 0; row < GB_ROWS; row++) {
+        for (col = 0; col < GB_COLS; col++) {
+            if (hw[(uint16_t)row * GB_MAP_COLS + col] != staged[(uint16_t)row * GB_MAP_COLS + col]) {
+                mismatched++;
+            }
+        }
+    }
+    CHECK_EQ(0u, mismatched);
+
+    /* Settled means settled: an unchanged state writes no map bytes, so the screen it drew is
+       final, and the DMA keeps its one-per-frame cadence. */
+    for (i = 0; i < 10u; i++) {
+        play_frame();
+    }
+    CHECK_EQ(0u, mock_map_bytes());
+}
+
 static void test_a_long_run_stays_sane(void)
 {
     uint16_t round;
@@ -389,6 +474,9 @@ int main(void)
     test_the_cards_read_as_their_cards();
     test_sprite_tiles_reach_the_sprite_block();
     test_sprites_are_on_screen();
+    test_no_line_asks_for_more_columns_than_there_are();
+    test_the_hud_says_what_the_state_holds();
+    test_a_repaint_streams_to_completion();
     test_a_long_run_stays_sane();
     return test_summary();
 }

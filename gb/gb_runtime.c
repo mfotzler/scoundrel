@@ -151,15 +151,62 @@ void oam_dma_copy(void *src) {
   hram_dma((uint8_t)(((uint16_t)src) >> 8));
 }
 
+/* Every store is written out, at every size, and that is the point.
+
+   The loop forms - `while (n) { *d++ = *s++; n--; }`, and the indexed
+   `dst[i] = src[i]` - are this platform's traps: with a 16-bit counter
+   walking a generic pointer, SDCC sm83 emits a copy that writes two bytes
+   and skips one. Measured on the built ROM, before this version: every
+   third tile of every row of the screen was blank, so the title drew
+   "S OU DR L". The build was clean, `frame({op:'verify'})` was true, and
+   the WRAM map mirror read back perfectly - only a decoded screenshot
+   sees a dropped byte.
+
+   Straight-line stores cannot skip: there is no loop for a miscompile to
+   shorten. So the copy is 8 stores per macro, 32 macros per 256-byte page
+   (the granularity the hardware itself uses - OAM DMA is one page), then a
+   4, a 2 and a 1, and the length is always decomposed into those. There is
+   no residual loop over bytes at all, which is also what keeps the cost per
+   byte flat: a store-and-increment pair is 8+8+8+8 = 32 cycles, and the
+   frame's map upload is timed against the blanking window (see
+   `map_end_mode`, gb_layout.h). Safe VRAM access is in modes 0 (hblank), 1
+   (vblank) or with the LCD off; callers ensure one of those, usually by
+   calling wait_vblank() first. */
+#define CPY8                                                                   \
+  do {                                                                        \
+    *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;                       \
+    *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;                       \
+  } while (0)
+
+#define CPY256                                                                 \
+  do {                                                                        \
+    CPY8; CPY8; CPY8; CPY8; CPY8; CPY8; CPY8; CPY8;                          \
+    CPY8; CPY8; CPY8; CPY8; CPY8; CPY8; CPY8; CPY8;                          \
+    CPY8; CPY8; CPY8; CPY8; CPY8; CPY8; CPY8; CPY8;                          \
+    CPY8; CPY8; CPY8; CPY8; CPY8; CPY8; CPY8; CPY8;                          \
+  } while (0)
+
 void memcpy_vram(void *dst, const void *src, uint16_t n) {
-  /* Safe VRAM access is in modes 0 (HBlank), 1 (VBlank), or with the LCD
-   * off. Caller is expected to ensure one of those - usually by calling
-   * wait_vblank() first. We just do the byte copy. */
   uint8_t *d = (uint8_t *)dst;
   const uint8_t *s = (const uint8_t *)src;
-  while (n) {
+  while (n >= 256u) {
+    CPY256;
+    n = (uint16_t)(n - 256u);
+  }
+  while (n >= 8u) {
+    CPY8;
+    n = (uint16_t)(n - 8u);
+  }
+  if (n >= 4u) {
+    *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+    n = (uint16_t)(n - 4u);
+  }
+  if (n >= 2u) {
+    *d++ = *s++; *d++ = *s++;
+    n = (uint16_t)(n - 2u);
+  }
+  if (n) {
     *d++ = *s++;
-    n--;
   }
 }
 

@@ -33,13 +33,13 @@
 #define SNAP_SIZE 21u
 #define TILES_PER_TRANSFER 256u
 
-/* A vblank is ~4 560 cycles, and a byte of tile map costs about 8 of them once the call overhead
-   is counted. 8 rows (160 bytes) is a quarter of the window, which leaves the PPU's own work
-   room: the frame that paints a new screen finishes its map over three frames, and no write is
-   ever issued while the PPU is fetching, when a write to VRAM is simply dropped. That dropping
-   is the failure this bounds against - a screen with a few characters missing and nothing in the
+/* The map upload's per-frame budget is `ROWS_PER_FLUSH`, in screen.h, where the measurement that
+   set it is written: the window is 10 scanlines, a 20-byte row costs 7 of them in assembly, the
+   sprite DMA 1 and arriving 2 - so one row, and two rows put the second one's first store in STAT
+   mode 2, where the PPU is reading VRAM and a write to it is dropped. Dropped bytes are the failure
+   this bounds against: a screen with a few characters missing, `verified:true`, and nothing in the
    code to say why. */
-#define ROWS_PER_FLUSH 8u
+
 
 /* The BG's tile map: 32x32 entries, of which the visible corner is 20x18. Only rows 0..17 of
  * columns 0..19 are ever uploaded, so the unused entries cost RAM and no bandwidth. */
@@ -60,7 +60,15 @@
    unsized `extern` is a mismatch the compiler does catch. gb_layout.h records what the first cost. */
 GB_AT(MAP_RAM) uint8_t screen_map_tiles[MAP_SIZE];
 _Static_assert(MAP_SIZE == MAP_RAM_BYTES, "screen.c's map is the size the layout reserves");
-static uint8_t staged_oam[OAM_SIZE];
+/* The frame's sprite bytes, and the OAM DMA's source page in the same object.
+   The DMA latches only the **page** of its source, so this array is pinned page-aligned at
+   OAM_SRC_RAM, and `ui_oam_dma_flush()` DMAs straight out of it. That is not a micro-optimisation:
+   a separate staging buffer costs a 160-byte copy through a generic pointer, and that copy costs
+   more than the whole blanking window, which is the only window in which a write to VRAM, or an
+   OAM DMA, is honoured. A `static` array cannot carry the placement (the annotation is ignored on
+   a static), so it has external linkage, the `extern` in screen.h repeats the address and the size,
+   and the probe reports the address the code uses. */
+GB_AT(OAM_SRC_RAM) uint8_t staged_oam[OAM_SIZE];
 static char message[MESSAGE_SIZE];
 static char line_buf[LINE_SIZE];
 
@@ -85,6 +93,10 @@ static uint8_t line_overflow;   /* lines that asked for more columns than the sc
 
 /* a snapshot of every field the screens show: if none of them moved, the frame paints nothing */
 static uint8_t row_dirty[GB_ROWS];       /* which visible rows the last paint touched */
+/* The lowest row the flush's scan has to look at. The scan happens inside the blanking window, so
+   walking 18 flags to find a row at 16 is cycles taken off the bytes that can be sent; every place
+   that marks a row lowers this, and the flush raises it past the rows it has sent. */
+static uint8_t first_dirty;
 static uint8_t snapshot[SNAP_SIZE];
 static char snap_message[MESSAGE_SIZE];
 /* `volatile` to keep this observable. The flag is set at the end of the view diff and read at the
@@ -100,7 +112,7 @@ static volatile uint8_t have_snapshot;
 /* ── the view's account, published to the layout probe ─────────────────────────────── */
 
 #ifdef __SDCC
-/* The cartridge build only: a host build has no $CB00 to write to, and the suites read these
+/* The cartridge build only: a host build has no $D100 to write to, and the suites read these
    numbers from the accessors below. The point is that the diff's own inputs are readable from
    outside the ROM - the snapshot, the message and its copy, the dirty rows, and whether the frame
    painted - because the drawing cannot be audited from VRAM (the core's map mirror reads blanks
@@ -139,12 +151,20 @@ _Static_assert(GB_ROWS <= sizeof(((layout_probe_t *)0)->row_dirty), "the dirty r
 
 /* ── the staged map ────────────────────────────────────────────────────────────────── */
 
+static void mark_dirty_row(uint8_t row)
+{
+    row_dirty[row] = 1;
+    if (row < first_dirty) {
+        first_dirty = row;
+    }
+}
+
 static void put(uint8_t x, uint8_t y, uint8_t tile)
 {
     if (x < GB_MAP_COLS && y < GB_MAP_ROWS) {
         screen_map_tiles[(uint16_t)y * GB_MAP_COLS + x] = tile;
         if (y < GB_ROWS) {
-            row_dirty[y] = 1; /* only the visible corner is ever uploaded */
+            mark_dirty_row(y); /* only the visible corner is ever uploaded */
         }
     }
 }
@@ -155,6 +175,7 @@ static void clear_rows_dirty(void)
     for (row = 0; row < GB_ROWS; row++) {
         row_dirty[row] = 0;
     }
+    first_dirty = 0;
 }
 
 static void fill_all(uint8_t tile)
@@ -167,7 +188,7 @@ static void fill_all(uint8_t tile)
        bypassing put(), and a row that is painted but not marked dirty is a row the player never
        sees. */
     for (i = 0; i < GB_ROWS; i++) {
-        row_dirty[i] = 1;
+        mark_dirty_row((uint8_t)i);
     }
 }
 
@@ -818,30 +839,81 @@ void screen_flush(void)
 {
     uint8_t row;
     uint8_t sent = 0;
+#ifdef __SDCC
+    uint8_t ly0;
+    uint8_t ly1;
+    uint8_t mode1;
+    uint8_t rows_seen;
+    uint8_t row_ly[8];
+    uint8_t first_row;
+    uint8_t last_row;
+    static uint8_t strikes;
+#endif
 
+#ifdef __SDCC
+    rows_seen = 0;
+#endif
     wait_vblank();
+    /* The sprite DMA goes first inside the window, ahead of the map: it is 646 cycles, it needs OAM
+       to be free (vblank and hblank only), and a DMA that lands in mode 2 or 3 is discarded -
+       measured at LY 0, mode 3, on every frame, when it ran after a map upload that had used up the
+       window. It needs no re-queue: the frame DMAs the staged sprite table every frame, so the same
+       bytes are offered again on the next one, and the sprite table lags a frame rather than
+       drifting. `dma_illegal` counts the frames where it lands in mode 2 or 3. */
     ui_oam_dma_flush();
     oam_flushes++;
     /* The visible corner of the map, one row per transfer, inside vblank, and at most
        ROWS_PER_FLUSH of them: the rest go in the next frames. A row of the map is a 20 byte copy
        from row * 32, because the map's stride is 32 columns. */
-    for (row = 0; row < GB_ROWS && sent < ROWS_PER_FLUSH; row++) {
+    /* "Inside vblank" is the part that has to be measured, not assumed: `wait_vblank()` arrives at
+       LY 144, the OAM DMA above spends 646 cycles of the window and halts the CPU for about 570 of
+       them, and every map byte written after LY wraps to 0 is dropped by the PPU. So ROWS_PER_FLUSH
+       is a timing budget, and the LY pair below is its proof: an overrun is missing letters, in a
+       build that is clean, `verified:true`, and whose WRAM map mirror reads back perfectly. */
+#ifdef __SDCC
+    {
+        layout_probe_t *pp = (layout_probe_t *)(uint16_t)PROBE_RAM;
+        ly0 = gb_scanline();
+        pp->flush_entry_ly = ly0;
+        first_row = 0u;
+        last_row = 0u;
+    }
+#endif
+    for (row = first_dirty; row < GB_ROWS && sent < ROWS_PER_FLUSH; row++) {
         if (row_dirty[row]) {
+#ifdef __SDCC
+            if (rows_seen < 8u) {
+                row_ly[rows_seen] = gb_scanline();
+            }
+            if (!rows_seen) {
+                first_row = row;
+            }
+            last_row = row;
+            rows_seen++;
+#endif
             vram_write_map_row(row, &screen_map_tiles[(uint16_t)row * GB_MAP_COLS]);
             row_dirty[row] = 0;
             sent++;
         }
     }
     map_bytes = (uint16_t)(sent * GB_COLS);
+    if (sent) {
+        first_dirty = (uint8_t)(row > first_dirty ? row : GB_ROWS);
+    }
+#ifdef __SDCC
+    ly1 = gb_scanline();
+    mode1 = gb_ppu_mode();
+#endif
     map_dirty = 0;
-    for (row = 0; row < GB_ROWS; row++) {
+    for (row = first_dirty; row < GB_ROWS; row++) {
         if (row_dirty[row]) {
             map_dirty = 1;
+            break;
         }
     }
 #ifdef __SDCC
     /* The drawing counters, published to the layout probe (gb_layout.h) every frame. The cartridge
-       build only: a host build has no $CB00 to write to, and the host suite reads the counters from
+       build only: a host build has no $D100 to write to, and the host suite reads the counters from
        the accessors above. The DMA count is the frame-rate proof - one per frame is a frame loop
        that keeps time, thousands is one that does not - and the flush byte count over an idle
        stretch says whether the screens are repainting a screen that has not changed. */
@@ -851,6 +923,45 @@ void screen_flush(void)
         p->map_flush_bytes = map_bytes;
         p->widest = widest_line;
         p->first_arg = paint_first;
+        if (sent) {
+            p->map_start_ly = ly0;
+            p->map_end_ly = ly1;
+            p->map_end_mode = mode1;
+            /* Mode 2 (finding pixels) and 3 (transferring them) are the PPU's own VRAM reads. A
+               write it reaches there is ignored, so a frame that ends here drew the screen with
+               holes in it - and no other check in the build can tell. */
+            for (row = 0; row < 8u; row++) {
+                p->row_ly[row] = row_ly[row];
+            }
+            if (mode1 < 2u) {
+                /* The window caught the whole upload: stop counting against the retry limit. */
+                strikes = 0;
+            }
+            if (mode1 >= 2u) {
+                p->map_dropped = (uint16_t)(p->map_dropped + 1u);
+                /* The bytes this frame's rows carried are gone: the PPU was reading VRAM, and a
+                   write that lands in mode 2 (finding pixels) or 3 (transferring them) is
+                   discarded. Re-queue the rows. Without this the screens believe they painted - a
+                   row's dirty flag is cleared when it is sent - and the discarded cells sit on the
+                   screen for the rest of the game: measured, 15 cells of the title screen, letters
+                   out of "SCOUNDREL", stable forever, because nothing marks them as needing to be
+                   sent again. A row sent twice costs 20 bytes; a letter lost costs the game. */
+                /* The retry is bounded, and that matters: a budget that does not fit would
+                   otherwise re-queue forever - measured at 400 dropped and 800 re-queued frames in
+                   a 400 frame idle stretch, the frame painting, losing the bytes and painting
+                   again, for as long as the game ran. Four attempts, then the rows are left as
+                   sent: the screen keeps a hole, `map_dropped` says so, and the frame loop goes
+                   back to drawing the state instead of chasing a window it cannot fit. */
+                if (strikes < 4u) {
+                    for (row = first_row; row <= last_row; row++) {
+                        mark_dirty_row(row);
+                    }
+                    strikes++;
+                    p->map_requeued = (uint16_t)(p->map_requeued + (uint16_t)(last_row - first_row + 1u));
+                    map_dirty = 1;
+                }
+            }
+        }
     }
 #endif
 }
