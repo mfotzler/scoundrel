@@ -1,0 +1,240 @@
+# Shared scenarios: the same file is read by the TypeScript test (tests/snes-fixtures.test.ts) and by
+# the C runner (make -C snes test), so the two implementations have one oracle. Cards are one byte
+# each: the suit in the high nibble and the rank in the low one, so 3a is the 10 of spades and 12 is
+# the 2 of diamonds. Clubs and spades are monsters, diamonds are weapons and hearts are potions, and
+# no Scoundrel deck deals a red card ranked jack or higher.
+#
+# A case names the deck it deals from, top first, and the actions the player takes. The state after
+# the case is written by `node snes/tools/gen_fixtures.mjs`, which replays the actions against the
+# TypeScript rules: only the deck, the actions and the `-> refused` markers are written by hand. An
+# action the rules are expected to refuse says so, and the tool says so too when it is not refused.
+# The checksum at the end of the file is what proves both runners read these bytes.
+case the first room is dealt from the top of the deck
+deck 12 22 32 33 34 02 03 04
+expect deck 34 02 03 04
+expect room 12 22 32 33
+expect engaged none
+expect health 20
+expect weapon 00
+expect attached none
+expect status playing
+expect score -13
+expect avoided no
+expect potion-drunk no
+end
+case the weapon fights the monster it can be used against
+deck 12 32 22 33 13 34 02 03
+engage 12 with-weapon
+engage 32 with-weapon
+engage 22 with-weapon
+complete
+expect deck 03
+expect room 13 34 02 33
+expect engaged none
+expect health 20
+expect weapon 12
+expect attached 32
+expect status playing
+expect score -3
+expect avoided no
+expect potion-drunk no
+end
+case two potions of one room heal once
+deck 32 22 23 33 12 02
+engage 32 no-weapon
+engage 22 no-weapon
+engage 23 no-weapon
+expect deck 12 02
+expect room 33
+expect engaged 32 22 23
+expect health 20
+expect weapon 00
+expect attached none
+expect status won
+expect score 20
+expect avoided no
+expect potion-drunk yes
+end
+case a card outside the room is refused
+deck 12 22 32 33 02 03
+engage 02 no-weapon -> refused
+engage 12 with-weapon
+expect deck 02 03
+expect room 22 32 33
+expect engaged 12
+expect health 20
+expect weapon 12
+expect attached none
+expect status playing
+expect score -5
+expect avoided no
+expect potion-drunk no
+end
+case avoiding sends the room to the bottom of the deck
+deck 12 22 32 33 13 02 03 04
+avoid
+avoid -> refused
+expect deck 12 22 32 33
+expect room 13 02 03 04
+expect engaged none
+expect health 20
+expect weapon 00
+expect attached none
+expect status playing
+expect score -5
+expect avoided yes
+expect potion-drunk no
+end
+case a completed room keeps its last card and deals the next
+deck 32 33 34 35 12 13 14
+engage 32 no-weapon
+engage 33 no-weapon
+engage 34 no-weapon
+complete
+expect deck none
+expect room 12 13 14 35
+expect engaged none
+expect health 11
+expect weapon 00
+expect attached none
+expect status playing
+expect score 0
+expect avoided no
+expect potion-drunk no
+end
+case completing a room without engaging 3 cards is refused
+deck 32 33 34 35 12 13 14
+engage 32 no-weapon
+complete -> refused
+expect deck 12 13 14
+expect room 33 34 35
+expect engaged 32
+expect health 18
+expect weapon 00
+expect attached none
+expect status playing
+expect score 0
+expect avoided no
+expect potion-drunk no
+end
+case the deck that cannot deal another room ends the game
+deck 32 33 34 35 02 03 04
+engage 32 no-weapon
+engage 33 no-weapon
+engage 34 no-weapon
+complete
+engage 02 no-weapon
+engage 03 no-weapon
+engage 04 no-weapon
+expect deck none
+expect room 35
+expect engaged 02 03 04
+expect health 2
+expect weapon 00
+expect attached none
+expect status won
+expect score 2
+expect avoided no
+expect potion-drunk no
+end
+case a player at 0 hit points has lost
+deck 3e 3d 3c 12 22
+engage 3e no-weapon
+engage 3d no-weapon
+engage 3c no-weapon -> refused
+engage 12 with-weapon -> refused
+complete -> refused
+avoid -> refused
+expect deck 22
+expect room 3c 12
+expect engaged 3e 3d
+expect health 0
+expect weapon 00
+expect attached none
+expect status lost
+expect score 0
+expect avoided no
+expect potion-drunk no
+end
+case a weapon is used against a monster lower than every monster it has fought
+deck 1a 3a 39 3e 02
+engage 1a with-weapon
+engage 3a with-weapon
+engage 39 with-weapon
+expect deck 02
+expect room 3e
+expect engaged 1a 3a 39
+expect health 20
+expect weapon 1a
+expect attached 3a 39
+expect status won
+expect score 20
+expect avoided no
+expect potion-drunk no
+end
+case a weapon is no help against a monster as high as one it has fought
+deck 1a 3a 3e 39 02
+engage 1a with-weapon
+engage 3a with-weapon
+engage 3e with-weapon
+expect deck 02
+expect room 39
+expect engaged 1a 3a 3e
+expect health 6
+expect weapon 1a
+expect attached 3a
+expect status won
+expect score 6
+expect avoided no
+expect potion-drunk no
+end
+case an empty deck deals an empty room
+deck none
+avoid
+complete -> refused
+expect deck none
+expect room none
+expect engaged none
+expect health 20
+expect weapon 00
+expect attached none
+expect status playing
+expect score 0
+expect avoided yes
+expect potion-drunk no
+end
+case a win forgives the monsters left in the deck
+deck 36 35 34 16 02 03
+engage 36 no-weapon
+engage 35 no-weapon
+engage 34 no-weapon
+expect deck 02 03
+expect room 16
+expect engaged 36 35 34
+expect health 5
+expect weapon 00
+expect attached none
+expect status won
+expect score 5
+expect avoided no
+expect potion-drunk no
+end
+case a room with an engaged card cannot be avoided
+deck 32 22 33 34 12 13 14
+engage 32 no-weapon
+avoid -> refused
+engage 22 no-weapon
+engage 33 no-weapon
+complete
+expect deck none
+expect room 12 13 14 34
+expect engaged none
+expect health 17
+expect weapon 00
+expect attached none
+expect status playing
+expect score 0
+expect avoided no
+expect potion-drunk no
+end
+checksum bafe995f4e1683de

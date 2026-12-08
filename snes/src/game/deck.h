@@ -1,10 +1,13 @@
+/* Deck: the 44 card Scoundrel deck, shuffled, drawn from the top, refilled at the bottom.
+ *
+ * Mirrors src/game/deck.ts. The deck is a fixed size because the cartridge allocates nothing, so a
+ * deck is an array and a length, top first, and every move copies into what the caller owns.
+ */
 #ifndef SCOUNDREL_DECK_H
 #define SCOUNDREL_DECK_H
 
 #include <stdint.h>
-
-/* Scoundrel deck: 52 cards minus red face cards and red aces = 44. */
-#define DECK_SIZE 44
+#include "cards.h"
 
 /* Fills out[DECK_SIZE] with the built deck; returns DECK_SIZE. */
 uint8_t build_deck(uint8_t *out);

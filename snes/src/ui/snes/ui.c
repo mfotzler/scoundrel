@@ -120,6 +120,7 @@ typedef struct {
     u8 attached_count;
     u8 attached[MAX_ATTACHED];
     u8 must_complete_room;
+    u8 engaged_count;
     u16 score;
     char message[MESSAGE_SIZE];
 } view_t;
@@ -415,6 +416,7 @@ static void capture_view(view_t *v) {
     v->attached_count = game.player.attached_count;
     memcpy(v->attached, game.player.attached, MAX_ATTACHED);
     v->must_complete_room = game.must_complete_room;
+    v->engaged_count = game.engaged_count;
     v->score = (u16)game.score;
     memcpy(v->message, message, MESSAGE_SIZE);
 }
@@ -475,16 +477,21 @@ static void engage(u8 use_weapon) {
     if (cursor >= game.room_length) {
         cursor = game.room_length ? (u8)(game.room_length - 1) : 0;
     }
+    /* The third card of a room closes it, and the player never presses for it: the rules make
+       completing a room its own action, and the UI takes it in the same input that engaged the
+       card, so the room on screen is already the next one and the message is still this card's. */
+    if (can_complete_room(&game)) {
+        complete_room(&game);
+    }
     if (game.status != GAME_IN_PROGRESS) {
         screen = SCREEN_OVER;
     }
 }
 
 static void avoid(void) {
-    if (game.room_length != ROOM_SIZE) {
-        /* All or nothing: a card of the room is engaged, so the room must be
-           completed. The engine refuses this too, but the reason it gives
-           ("avoided twice") is not the reason here. */
+    if (game.engaged_count > 0) {
+        /* All or nothing: a card of the room is engaged, so the room must be completed. The engine
+           refuses this too, but the reason it gives ("avoided twice") is not the reason here. */
         strcpy(message, "TOO LATE TO AVOID NOW");
         return;
     }
