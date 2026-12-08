@@ -103,7 +103,14 @@ five ways. All five are fixed in `src/game/`.
 - [x] `mutation` beside them: `./snes/tools/snes.sh mutation` and `make -C snes/test mutation`. It
       runs on the host (node, and the host compiler for the test binaries) - the container is the
       ROM's toolchain, and this gate is about the rules. `MUTATE_GATE=rules-test` runs one layer.
-- [ ] `fmt` beside them (the donor had `clang-format` over `src` and `tests`).
+- [x] `fmt` / `fmt-check` beside them, in the donor's shape: `snes/Makefile` runs clang-format over
+      `src/game`, `src/ui/snes`, `test/` and `test/mock/`, and `./snes/tools/snes.sh fmt [check]` runs
+      it in the container (SteamOS has no clang-format), which `tools/Containerfile` now installs.
+      Where the formatter is absent the target says so and fails, rather than installing it.
+      Two things are deliberately left for a pass of their own: a `.clang-format` that states **this**
+      code's style (without one, clang-format reformats ~2 500 hand-aligned lines to LLVM style), and
+      rebuilding the image to pick up the new package. The C is pinned by `-Wall -Wextra -Werror` and
+      by the manifests, so this is the one gate that is polish and not proof.
 
 ## Phase 5 - the mutation gate
 
@@ -275,7 +282,8 @@ caps at 20 (`potion_used_this_room` +71 set, health 17 → 20, not 22).
       `npm run check` was formatting the vendored emulator's README and the generated `*.sym.map.json`
       that `snes/.gitignore` already ignores. The new file says which of those are vendored and which
       are generated.
-- [ ] `fmt` for the C (`clang-format` over `src` and `tests`), the one gate not grafted - Phase 4.
+- [x] `fmt` for the C, grafted as a target (Phase 4). What it still needs is a `.clang-format` for
+      this style and an image rebuild; both are recorded there, and neither is a merge concern.
 
 ## Phase 8 - retire the donor
 

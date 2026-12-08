@@ -6,4 +6,6 @@
 #
 FROM docker.io/library/archlinux
 
-RUN pacman -Sy --noconfirm make gcc python && rm -rf /var/cache/pacman
+RUN pacman -Sy --noconfirm make gcc clang python && rm -rf /var/cache/pacman
+# clang is here for clang-format, which `make fmt` / `make fmt-check` drive: a formatter, not a
+# compiler - the SNES and host compiles stay make + gcc + the SDK's 816-tcc.

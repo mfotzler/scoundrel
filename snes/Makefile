@@ -11,9 +11,25 @@ export FASTROM := 1
 
 include ${PVSNESLIB_HOME}/devkitsnes/snes_rules
 
-.PHONY: all clean test bitmaps
+.PHONY: all clean test fmt fmt-check bitmaps
 
 all: bitmaps $(ROMNAME).sfc
+
+# Formatting. The rules and the UI are read far more than they are written, so they stay formatted
+# for real - and `fmt-check` is the version a gate runs. clang-format is a formatter, not a
+# compiler, so it belongs in the toolchain image (tools/Containerfile); where it is absent the
+# target says so and fails, which is the first port's shape for this rule.
+CLANG_FORMAT ?= clang-format
+C_SOURCES := $(wildcard src/game/*.c src/game/*.h src/ui/snes/*.c src/ui/snes/*.h) \
+             $(wildcard test/*.c test/*.h test/mock/*.c test/mock/*.h)
+
+fmt:
+	@if command -v $(CLANG_FORMAT) >/dev/null; then $(CLANG_FORMAT) -i $(C_SOURCES); \
+	else echo "clang-format is required: ./snes/tools/snes.sh fmt (add it to tools/Containerfile and rebuild the image)" >&2; exit 1; fi
+
+fmt-check:
+	@if command -v $(CLANG_FORMAT) >/dev/null; then $(CLANG_FORMAT) --dry-run -Werror $(C_SOURCES); \
+	else echo "clang-format is required: ./snes/tools/snes.sh fmt-check" >&2; exit 1; fi
 
 # The SDK's rules know only that one stage comes from the one before it: the
 # .ps from its .c, the .asm from that, the .obj from that. None of them lists a

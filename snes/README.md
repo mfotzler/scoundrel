@@ -328,10 +328,15 @@ scripts mount it from `~/pvsneslib/pvsneslib` (override with `PVSNESLIB_HOME`).
 ```sh
 ./snes/tools/snes.sh toolchain   # build the container image (once)
 ./snes/tools/snes.sh test        # rules engine + headless UI tests
+./snes/tools/snes.sh mutation    # the wrong-rule gate, on the host (~40 s)
 ./snes/tools/snes.sh rom         # build scoundrel.sfc
 ./snes/tools/snes.sh luna        # build it, convert its symbols, `luna test tests`
+./snes/tools/snes.sh fmt         # clang-format over the port's C (fmt-check as a gate)
 ./snes/tools/snes.sh clean
 ```
+
+`RUNTIME=podman|docker` picks the container runtime (autodetected, printed on each run);
+`PVSNESLIB_HOME` says where the SDK is, and `LUNA` where the emulator is.
 
 Header dependencies are said out loud in `snes/Makefile`: the SDK's rules know
 only that one build stage comes from the one before it (`.ps` from `.c`, `.asm`
