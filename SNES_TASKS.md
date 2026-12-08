@@ -115,20 +115,22 @@ The manifests in `snes/tests/` assert machine state by symbol and offset. The en
 
 ### Toolchain findings (measured on this machine, 2026-12-08)
 
-The "blocked" note in the earlier draft was wrong in both directions, and the fix is small.
+The "blocked" note in the earlier draft was wrong in both directions, and the fix was small.
 
-- **luna is here.** `snes/luna_v1.44.0_linux_x86_64/luna` runs, and all four manifests **pass against
-  the committed (pre-merge) ROM**: `boot`, `avoid`, `midroom`, `room`. Emulator CI is not the blocker.
-- **romdev's luna MCP server reads this ROM by symbol**: `load_symbols` on `scoundrel.luna.sym`
-  (1904 labels) and `resolve_symbol('ui_game')` → `$7E:2000`, so state can be peeked by name.
-- **The one real blocker is a rebuilt ROM.** The pinned path needs the PVSnesLib **4.8.0** release
-  (`~/pvsneslib`, a 20 MB pinned zip with its sha256 in `snes/README.md`) and a container runtime.
-  `podman` is **not on PATH**; `docker` is, with a running daemon.
-  - [ ] `snes/tools/snes.sh`: pick the runtime (`RUNTIME=podman|docker`, autodetected) instead of
-        hardcoding `podman`, and say which one ran. Note: docker needs no `:Z` label; podman does on
-        SELinux.
-  - [ ] Install the pinned SDK by the README's own command, verify the sha256, and build:
-        `./snes/tools/snes.sh rom` → `... luna`.
+- **luna is here.** `snes/luna_v1.44.0_linux_x86_64/luna` runs, and all four manifests pass - against
+      the committed pre-merge ROM, and again against **the merged engine's ROM**: `avoid`, `boot`,
+      `midroom`, `room`, `4 passed, 0 failed, 0 skipped`. No `fbhash`/VRAM block needed recapturing:
+      the merged rules did not move a pixel at the pinned frames.
+- [x] `snes/tools/snes.sh`: `RUNTIME=podman|docker`, autodetected, printed on each run. Docker needed
+      two more things podman tolerates: `-f .../Containerfile` (docker only reads `Dockerfile` by
+      default) and no `:Z` volume label (SELinux is podman's concern). One `in_container` helper now
+      spells the mount spec once.
+- [x] The pinned SDK: the README's own download, sha256 verified (`2ff76017…cee49`), at
+      `~/pvsneslib/pvsneslib`. `./snes/tools/snes.sh rom` and `... luna` both run here.
+- [x] The offsets the manifests read, **confirmed on the running ROM** (WRAM `$7E:2000`):
+      health `+0`, weapon `+1`, attached_count `+15`, room `+16..19`, room_length `+20`,
+      deck `+21..64`, deck_length `+65`, status `+66`, score `+68`, must_complete_room `+70`,
+      potion_used_this_room `+71`, engaged `+72..74`, engaged_count `+75`.
 - **romdev cannot be the ROM-of-record build, and can be the dev-loop one.** `build` for SNES is
   `tcc816+wladx` — the same 816-tcc the SDK ships — and it rendered this project's committed ROM
   (title screen, sprite cards, dungeon wall) on its snes9x core. Its vendored SDK is
@@ -136,14 +138,35 @@ The "blocked" note in the earlier draft was wrong in both directions, and the fi
   `consoleInitText(palnum, palsize, tilfont, palfont)` (4.5.0) vs `consoleInitDefaultText(priority)`
   (4.8.0), which is what `main.c` calls, and the whole dungeon-wall trick (the wall is the default
   font's never-printed glyphs, tile ids 128+) is built on that font.
-  - [ ] Decision (open): to build our UI under romdev, the port must **own its font** — `make_art.py`
-        draws the 256-glyph 4bpp font + palette, `art.h` declares it, `main.c` picks the console call
-        from `_PVSNESLIB_MAJOR_/_PVSNESLIB_MINOR_` (both trees define them). That is the whole cost,
-        it makes the font project art (stronger wall invariants), and it moves the pinned ROM of
-        record, so the luna pins get recaptured with it.
+  - [ ] Deferred by decision: to build our UI under romdev, the port must **own its font** -
+        `make_art.py` draws the 256-glyph 4bpp font + palette, `art.h` declares it, `main.c` picks the
+        console call from `_PVSNESLIB_MAJOR_/_PVSNESLIB_MINOR_` (both trees define them). That is the
+        whole cost; it makes the font project art (stronger wall invariants), and it moves the pinned
+        ROM of record, so the luna pins get recaptured with it.
   - Kept from this probe: `src/ui/snes/{ui.c,ui.h}` now name the engine headers **from the project
     root**, because romdev's build flattens sources into one directory and cannot follow a `../`.
     That is also how the SDK build already resolved them, so the pinned path is unaffected.
+
+### The merged rules, watched from outside the ROM
+
+Driven by pad input on the running ROM (romdev, snes9x, WRAM read by offset), one room:
+
+| | hp | room | room_len | deck | score | engaged (count) |
+| --- | --- | --- | --- | --- | --- | --- |
+| room dealt | 20 | `c1 03 81 04` | 4 | 40 | **-202** | `ff ff ff` (0) |
+| engage `c1` (monster 3) | 17 | `03 81 04` | 3 | 40 | -202 | `c1` (1) |
+| engage `03` (potion 5) | 20 | `81 04` | 2 | 40 | -202 | `c1 03` (2) |
+| engage `81` → room completed | 17 | `86 8c 8a **04**` | 4 | 37 | -168 | `ff ff ff` (0) |
+
+That is every rule the merge moved, on hardware: the **score is live** (it was 0 until game over),
+the room **remembers what it engaged**, the completion is taken by the UI in the same input (no
+frame shows a 3-engaged room waiting), the card the room kept is dealt **last** (`04` in slot 3),
+and a room costs three cards (deck 40 → 37). The second potion of a room heals nothing, and healing
+caps at 20 (`potion_used_this_room` +71 set, health 17 → 20, not 22).
+
+- [ ] One manifest the merge deserves, which only luna's cycle-accurate `at_symbol` can see: the
+      third engagement leaves the room **uncompleted** inside `engage_card`, and `complete_room` is
+      the step that closes it. Frame-granularity reads cannot show that window at all.
 
 ## Phase 7 - the docs
 

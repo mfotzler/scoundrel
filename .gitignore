@@ -4,3 +4,6 @@ coverage/
 reports/
 .stryker-tmp/
 *.tsbuildinfo
+
+# host binaries the SNES port's tests compile into (snes/test/Makefile)
+/build/
