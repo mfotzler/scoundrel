@@ -53,16 +53,16 @@ five ways. All five are fixed in `src/game/`.
       and `tests/snes-fixtures.test.ts` is green again (16 tests).
 - [x] `snes/tools/gen_fixtures.mjs`: regenerates every expectation from the TypeScript rules, and the
       checksum with it.
-- [x] `snes/test/fixtures.c`: the scenarios against these rules - 635 checks. It also pins two things
+- [x] `snes/test/fixtures.c`: the scenarios against these rules - 878 checks. It also pins things
       the donor could not: that the predicates and the actions never disagree, and that the stored
-      `status`/`score` are the derived ones.
+      `status`/`score` are the derived ones, and that the engagement list's slots past its count are `CARD_NONE` (phase 5).
 - [x] One translation for a card byte - the scenario spelling (suit index, rank) against the rules'
       packing (two-bit suit, rank biased by 2) - in `fixtures.c` and nowhere else.
 
 ## Phase 3 - the host unit suite
 
 - [x] `snes/test/test_rules.c`: the donor's 36 cases, ported to this engine on its `test.h` harness -
-      **153 454 checks**. Cards and the deck's order, the register, the shuffle (permutation,
+      **153 559 checks**. Cards and the deck's order, the register, the shuffle (permutation,
       deterministic, a card may stay at home, no favourite seat), rooms, what each kind of card does to
       the player, the game loop, the score, `monster_sum`.
 - [x] Bounds **measured, not copied** - the donor's generator is a 16-bit LFSR and this one is
@@ -100,34 +100,95 @@ five ways. All five are fixed in `src/game/`.
 - [x] `snes/test/Makefile`: `test` = `unit-test` (rules + UI) + `fixture-test` (the scenarios), with
       `clean` cleaning all three; no SNES toolchain involved. `./snes/tools/snes.sh test` runs them in
       the container.
-- [ ] `mutation` as a `snes.sh` command beside `test`, once phase 5's list exists.
+- [x] `mutation` beside them: `./snes/tools/snes.sh mutation` and `make -C snes/test mutation`. It
+      runs on the host (node, and the host compiler for the test binaries) - the container is the
+      ROM's toolchain, and this gate is about the rules. `MUTATE_GATE=rules-test` runs one layer.
 - [ ] `fmt` beside them (the donor had `clang-format` over `src` and `tests`).
 
 ## Phase 5 - the mutation gate
 
-- [ ] `snes/tools/mutants.tsv`: the donor's ~100 mutants re-derived for this engine. Its list names
-      its own files and its own source text (`src/dungeon.c`, `REASON_*`, `deck_draw`), so each mutant
-      is re-expressed as the same **wrong rule** in `src/game/{cards,deck,game,rng}.{c,h}` - the list
-      is a catalogue of rules, and it is the part worth keeping.
-- [ ] `snes/tools/mutate.sh`: applied to a copy of the tree, and the copy has to carry what this build
-      needs - `src`, `test`, `fixtures`, `assets/art.h` and `assets/wall.h` (the UI test compiles the
-      generated headers) - then the same `make test` gate decides killed or survived.
-- [ ] Every mutant killed, and the run leaves the source tree byte for byte as it found it.
-- [ ] Coverage worth naming: the mutants the scenarios kill, the ones only the unit suite kills, and
-      the ones only the UI suite kills, so the three layers are known to be load-bearing.
+The donor shipped ~100 mutants over its own files. Every entry is re-expressed here as the same
+**wrong rule** in this engine's files, because that is the part worth keeping: a catalogue of everything
+the rules commit to, each one stated wrongly, and the tests are trusted to cover exactly what is on it.
+
+- [x] `snes/tools/mutants.tsv`: **159 mutants** - `game.c` 88, `deck.c` 28, `cards.c` 21, `cards.h` 9,
+      `rng.c` 8, `game.h` 5. Five tab fields: the name, the text the rule says, the text the wrong rule
+      says, the file, and how many sites that text sits at (three rules are written twice - at the room
+      that starts and at the room that is completed - so the gate refuses an entry that quietly edits
+      both when the entry names one). Find and replace are **literal text**, not a `sed` program: what
+      is written is what lands in the file, which is why the list reads as a checklist of rules and a
+      BRE backslash cannot break it.
+- [x] `snes/tools/mutate.mjs` (with `mutate.sh`, and `make -C snes/test mutation`): copies `src`,
+      `test`, `fixtures` and `assets` into a scratch tree, applies one mutant to a pristine copy of its
+      file, and runs the same `make -C test test` gate the rules are tested by. Killed = that gate
+      fails. `--check` applies every mutant and builds nothing, which finds an entry whose source text
+      has moved in a second; `--only=potion` runs a slice; `--gate=rules-test --report=f.tsv` runs one
+      layer of the tests and records it.
+- [x] **159 killed, 0 survived, 0 unapplied** in 40 s, and the source tree is byte-identical after the
+      run. Mutants are applied to a copy, so a mutant applied to `src/` would be a mutated
+      specification; the gate digests `src` before and after and says so. It ignores the `.asm`/`.o`
+      files the SNES build drops next to the sources, so a ROM build running alongside cannot make the
+      guard cry wolf (it did, once).
+- [x] Coverage worth naming, the three suites run one at a time:
+
+      | Layer | kills | of which uniquely |
+      | --- | --- | --- |
+      | `test_rules.c` - the rules, unit tested | 155 | **25** |
+      | `fixtures.c` - the shared scenarios | 109 | **2** |
+      | `test_ui.c` - the UI on the mock SDK | 74 | **2** |
+
+      Every mutant is killed by at least one layer, and 29 of them are killed by exactly one - which is the
+      proof the three layers are not one layer written three times. The four only the scenarios and the UI
+      see are the sharpest:
+      - the **scenarios** alone kill `the game is won a card before the deck runs out` and `a room can
+        be completed a card before the deck can deal`. Only a long game gets a deck down to three
+        cards, and the scenarios are the suite that plays whole games.
+      - the **rules suite** alone kills the register's period, the shuffle's permutation and its
+        seats, the weapon's wear limit, the deck shorter than a room, the cap on hit points: statistical
+        and structural properties, which no scenario spells.
+      - the **UI suite** alone kills `the register taps are one bit high at the top` (the taps move to
+        another full-period triple, so the register's own property tests pass - and the UI suite pins
+        the exact cards a seed deals, so it sees the deck order change) and `create_game does not
+        shuffle the deck` (a deck dealt in build order is a perfectly legal deck; only a pinned screen
+        notices).
+- [x] Four donor entries have no counterpart, and the file's footer states why - a mutant only tests a
+      rule if a state exists for the wrong rule to show in. Three are unreachable by construction (the
+      status term of `can_avoid` is implied by its engagement term, since hit points only fall by
+      engaging a card; the deck term of `can_complete_room` is only ever asked about a deck of three or
+      more, because three engaged and a short deck is a won game; the engagement list's slots are clear
+      before an avoid, since an avoid requires the count to be zero already) and one is an **equivalent**
+      mutant (xorshift32 has 64 full-period tap triples, so moving a tap to another good triple is not
+      a wrong rule - every triple that breaks the period is on the list, and dies).
+- [x] What the gate made the tests learn, and where it is now asserted: the engagement list's slots
+      past its count are `CARD_NONE` - at every site that sets the count to zero, and in every scenario
+      (`fixtures.c`) - because the screens draw the list and the luna manifests read it by offset, so a
+      slot that is neither counted nor cleared is a third answer; and a player on one hit point is in
+      the game, dying on the third card of a room that is ready to complete, with no completion to take
+      (`test_rules.c`). Both were live mutants, not test gaps found in advance.
 
 ## Phase 6 - emulator CI against the real ROM
 
 The manifests in `snes/tests/` assert machine state by symbol and offset. The engine grew, so:
 
-- [ ] Re-read each manifest against the new engine: `boot.toml` and `avoid.toml` keep their offsets
-      (fields appended), `midroom.toml`'s "TOO LATE TO AVOID NOW" is now gated on `engaged_count`, and
-      `room.toml`'s checkpoint on `engage_card` is joined by one on `complete_room` - the room is now
-      completed by a step the manifest can watch from the inside.
-- [ ] A manifest for the rule the engine gained: the third engagement leaves the room uncompleted
-      until the completion lands, and the win arrives with a deck that cannot deal.
-- [ ] `luna test` run and `fbhash`/VRAM blocks recaptured with `--update` where the pixels legitimately
-      moved (the kept card now sits in the last slot).
+- [x] Every manifest re-read against the new engine, and **5 pass**: `avoid`, `boot`, `death`,
+      `midroom`, `room`. The offsets are unchanged (the new fields were appended), `midroom`'s "TOO LATE
+      TO AVOID NOW" is gated on `engaged_count`, and `room.toml`'s checkpoint on `engage_card` measures
+      the room with two cards engaged, which is the state the completion consumes.
+- [x] A manifest for the rule the engine gained: `snes/tests/death.toml`. The third card of a room
+      kills the player, so the room is **never completed** - the state a frame read cannot tell from the
+      win (three cards engaged) or from any other loss (the player is dead). Every value is exact:
+      health floors at 0, `status` = GAME_LOST, `engaged_count` = 3, `room_length` = 1 (the room keeps
+      its last card, undrawn), `deck_length` = **40** (a completion would have dealt three), the loss
+      pays no score, and a fourth A after the death changes nothing. Its checkpoint on the third arrival
+      at `engage_card` reads the state just before the third card is applied: 8 hit points, 2 cards
+      engaged, a full deck - no win looks like that.
+- [x] `fbhash` recaptured with `--update` where the picture legitimately moved (the over screen,
+      `5339b0e38e6e9055`); the other manifests needed nothing.
+- [x] The seed a manifest buys is measured, not guessed: `new_game` seeds the shuffle from the UI's own
+      frame counter, which starts seven frames after luna's count, so a START press on frame 53 deals
+      the room a deck seeded from 46 deals. A scratch manifest that asserts the room bytes to 0 reports
+      what the ROM actually dealt (luna prints what it read), and a host probe of the pure-C rules names
+      the room for a seed - the two together are how the exact numbers above were chosen.
 
 ### Toolchain findings (measured on this machine, 2026-12-08)
 
@@ -180,9 +241,10 @@ frame shows a 3-engaged room waiting), the card the room kept is dealt **last** 
 and a room costs three cards (deck 40 → 37). The second potion of a room heals nothing, and healing
 caps at 20 (`potion_used_this_room` +71 set, health 17 → 20, not 22).
 
-- [ ] One manifest the merge deserves, which only luna's cycle-accurate `at_symbol` can see: the
-      third engagement leaves the room **uncompleted** inside `engage_card`, and `complete_room` is
-      the step that closes it. Frame-granularity reads cannot show that window at all.
+- [x] The manifest only luna's cycle-accurate `at_symbol` can write: `snes/tests/death.toml`, above.
+      It pins the third engagement inside `engage_card` and the uncompleted room after it - the window a
+      frame-granularity read cannot show at all, and the reason the manifest set is a gate and not a
+      smoke test.
 
 ## Phase 7 - the docs
 

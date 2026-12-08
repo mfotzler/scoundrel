@@ -1,0 +1,79 @@
+# The third card of a room kills the player, and the room is never completed.
+#
+# This is the state a screen cannot show: the room has engaged all three of its
+# cards, so at the frame granularity it looks like the win, and the player is dead,
+# so it looks like every other loss. Only the engine's own fields tell them apart -
+# three cards engaged, one card left in the room, and a deck that was never dealt
+# to. So every number here is exact, and the deck length is the one that matters: a
+# room completed would deal three cards, and a win would leave the deck short.
+#
+# The deck comes from the frame START is pressed on - `new_game` seeds the shuffle from the UI's frame
+# counter - so this input buys one specific room: 9h 12s 14s 5d. Its potion is drunk at the cap, twelve
+# damage is taken, and an ace of spades is paid for with the eight hit points left. `tools/seed_probe.c`
+# is what names that room: it runs the pure-C rules the cartridge runs, for a seed. luna counts frames
+# from power-on and the UI's counter starts seven frames later, so a START press on frame 53 buys seed
+# 46. That offset is a property of this build's boot, so the room the ROM deals is the thing to re-check
+# when a press frame moves - the asserts below are exact for one room, and luna reports the bytes it
+# read, which is how they were measured.
+#
+# Input is `frame:mask`, held four frames: the SDK latches the pad in its VBlank handler, so a
+# one-frame mask is never read by it. The offsets are game_state_t's field offsets, in decimal.
+
+rom = "../scoundrel.sfc"
+sym = "../scoundrel.luna.sym"
+force_mapper = "lorom"
+frames = 149
+input = "53:0x1000,57:0,65:0x0080,69:0,77:0x0080,81:0,89:0x0080,93:0,105:0x0080,109:0"
+#       START, then A on the card under the cursor three times, then a fourth A after the death
+
+[[checkpoint]]
+# The third arrival at `engage_card` is read just before its first instruction, so it
+# is the room with two cards engaged and the ace of spades about to be paid for: the
+# third card is still in the room, the deck has not moved, and the player is alive
+# with eight hit points. No win looks like this, because a win's deck is empty.
+at_symbol = "engage_card"
+hit = 3
+
+[checkpoint.values]
+"ui_game+0" = 8       # health: 12s took twelve from the cap
+"ui_game+20" = 2      # room_length: 4 dealt, 2 engaged so far
+"ui_game+65" = 40     # deck_length: nothing dealt yet
+"ui_game+66" = 0      # GAME_IN_PROGRESS
+"ui_game+75" = 2      # engaged_count
+"ui_game+72" = 7      # 9h: the room's potion, already drunk
+"ui_game+73" = 138    # 12s = (SPADES << 6) | (12 - 2)
+
+[checkpoint.delta]
+"ui_game+0" = { dir = "changed", width = 1 }   # health: the third card is about to move it
+
+[asserts]
+wdm_empty = true
+fbhash = "5339b0e38e6e9055"
+
+[asserts.values]
+# The room was never completed: its three cards are still on the engagement list, the
+# card they left behind is still in the room, and the deck is exactly as it was.
+"ui_game+0" = 0       # health floors at zero, and that is the loss
+"ui_game+66" = 2      # GAME_LOST
+"ui_game+75" = 3      # engaged_count: three cards engaged, and never released
+"ui_game+20" = 1      # room_length: the room keeps its last card, undrawn
+"ui_game+65" = 40     # deck_length: a completion would have dealt three of these
+"ui_game+70" = 0      # must_complete_room
+"ui_game+71" = 1      # potion_used_this_room: the potion the room lent is not undone by dying
+"ui_game+72" = 7      # 9h
+"ui_game+73" = 138    # 12s
+"ui_game+74" = 140    # 14s = (SPADES << 6) | (14 - 2): the card that killed him
+# score = -182, the monsters left in the deck, signed and little-endian: 0xff4a. A win
+# pays the hit points left and forgives those monsters; a loss pays nothing, so the
+# final score is the live score, unchanged from the moment the game was lost.
+"ui_game+68" = 74     # 0x4a
+"ui_game+69" = 255    # 0xff
+"ui_screen" = 2       # SCREEN_OVER
+
+# The fourth A press lands after the death: a dead player has no moves, and the engine
+# is not reached, so every field above is as the checkpoint left it.
+[asserts.oam]
+visible = { ge = 1 }  # the over screen draws its own cards
+
+[asserts.dma]
+unsafe_writes = 0
