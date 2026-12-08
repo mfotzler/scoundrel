@@ -28,6 +28,8 @@
 #define OAM_SIZE 160u
 #define MESSAGE_SIZE 48u
 #define LINE_SIZE 24u
+/* The probe's fields are fixed sizes (gb_layout.h); the suite and the asserts below keep these from
+   outgrowing them. */
 #define SNAP_SIZE 21u
 #define TILES_PER_TRANSFER 256u
 
@@ -42,8 +44,22 @@
 /* The BG's tile map: 32x32 entries, of which the visible corner is 20x18. Only rows 0..17 of
  * columns 0..19 are ever uploaded, so the unused entries cost RAM and no bandwidth. */
 /* The staged map, pinned: gb_layout.h owns the WRAM contract, and an array this big left to
-   the linker is what lands on the state. */
-GB_AT(MAP_RAM) static uint8_t map[MAP_SIZE];
+   the linker is what lands on the state.
+
+   It has **external linkage on purpose**. SDCC honours its placement annotation on an object with
+   external linkage and silently ignores it on a `static` one: the array goes into the module's
+   .bss, the annotation does nothing, and the address the layout names is handed to whatever else
+   the linker likes - which for this array was the page the game state is pinned on, so the map
+   wrote its tile numbers over the player's health. The build is clean, the screens render, and the
+   state is garbage. `screen_map_tiles` is therefore a global, named for its owner, exactly as
+   `game` (ui.c) and `shadow_oam` (gb_runtime.c) are; the emulator check reads the tile numbers at
+   MAP_RAM to prove the pin took. */
+/* Annotated here and on screen.h's `extern`, with the same address and the same size on both - the
+   `shadow_oam` pattern, and the pair SDCC checks. Two of the shapes that build cleanly are not this
+   one: an annotation on a `static` does nothing, and an annotation on the definition with an
+   unsized `extern` is a mismatch the compiler does catch. gb_layout.h records what the first cost. */
+GB_AT(MAP_RAM) uint8_t screen_map_tiles[MAP_SIZE];
+_Static_assert(MAP_SIZE == MAP_RAM_BYTES, "screen.c's map is the size the layout reserves");
 static uint8_t staged_oam[OAM_SIZE];
 static char message[MESSAGE_SIZE];
 static char line_buf[LINE_SIZE];
@@ -59,6 +75,11 @@ static uint8_t map_dirty;
 static uint16_t map_bytes;
 static uint16_t oam_flushes;
 static uint16_t tile_bytes;
+static uint8_t paint_why;       /* why the last frame repainted; see the probe's `why` */
+static uint8_t paint_why_index; /* which byte moved, for reasons 2 and 3 */
+static uint8_t paint_first;     /* the `first` argument the last frame passed in */
+static uint16_t paints;        /* frames that repainted the screen */
+static uint16_t idle_frames;    /* frames the view diff found nothing to paint */
 static uint8_t widest_line;     /* the widest line the screens drew, in columns */
 static uint8_t line_overflow;   /* lines that asked for more columns than the screen has */
 
@@ -66,14 +87,62 @@ static uint8_t line_overflow;   /* lines that asked for more columns than the sc
 static uint8_t row_dirty[GB_ROWS];       /* which visible rows the last paint touched */
 static uint8_t snapshot[SNAP_SIZE];
 static char snap_message[MESSAGE_SIZE];
-static uint8_t have_snapshot;
+/* `volatile` to keep this observable. The flag is set at the end of the view diff and read at the
+   start of the next frame, and on the cartridge it read 0 every time - `paints` climbed with
+   `frames` on a title screen nothing had changed, and the probe's `why` said "no snapshot" with the
+   caller's `first` argument 0. The cause was the DMA source page, not the compiler (OAM_SRC_RAM,
+   gb_layout.h): the sprite copy was writing over this byte. It stays `volatile` because the probe
+   publishes it every frame, and a copy the compiler kept in a register between frames would hide
+   exactly that class of bug - the host suite cannot see it, because a host gives a file-scope object
+   a home. */
+static volatile uint8_t have_snapshot;
+
+/* ── the view's account, published to the layout probe ─────────────────────────────── */
+
+#ifdef __SDCC
+/* The cartridge build only: a host build has no $CB00 to write to, and the suites read these
+   numbers from the accessors below. The point is that the diff's own inputs are readable from
+   outside the ROM - the snapshot, the message and its copy, the dirty rows, and whether the frame
+   painted - because the drawing cannot be audited from VRAM (the core's map mirror reads blanks
+   between frames) and a repaint loop is invisible in a screenshot. */
+static void publish_view(void)
+{
+    layout_probe_t *p = (layout_probe_t *)(uint16_t)PROBE_RAM;
+    uint8_t i;
+
+    p->paints = paints;
+    p->idle_frames = idle_frames;
+    p->why = paint_why;
+    p->why_index = paint_why_index;
+    p->first_arg = paint_first;
+    p->have_snapshot = have_snapshot;
+    for (i = 0; i < SNAP_SIZE; i++) {
+        p->snap[i] = snapshot[i];
+    }
+    for (i = 0; i < MESSAGE_SIZE; i++) {
+        p->message[i] = (uint8_t)message[i];
+        p->snap_message[i] = (uint8_t)snap_message[i];
+    }
+    for (i = 0; i < GB_ROWS; i++) {
+        p->row_dirty[i] = row_dirty[i];
+    }
+}
+#else
+#define publish_view()
+#endif
+
+/* The probe's fields are fixed sizes; these are the arrays that go into them. */
+_Static_assert(SNAP_SIZE <= sizeof(((layout_probe_t *)0)->snap), "the snapshot fits the probe");
+_Static_assert(MESSAGE_SIZE <= sizeof(((layout_probe_t *)0)->message), "the message fits the probe");
+_Static_assert(MESSAGE_SIZE <= sizeof(((layout_probe_t *)0)->snap_message), "the message copy fits");
+_Static_assert(GB_ROWS <= sizeof(((layout_probe_t *)0)->row_dirty), "the dirty row list fits the probe");
 
 /* ── the staged map ────────────────────────────────────────────────────────────────── */
 
 static void put(uint8_t x, uint8_t y, uint8_t tile)
 {
     if (x < GB_MAP_COLS && y < GB_MAP_ROWS) {
-        map[(uint16_t)y * GB_MAP_COLS + x] = tile;
+        screen_map_tiles[(uint16_t)y * GB_MAP_COLS + x] = tile;
         if (y < GB_ROWS) {
             row_dirty[y] = 1; /* only the visible corner is ever uploaded */
         }
@@ -92,7 +161,7 @@ static void fill_all(uint8_t tile)
 {
     uint16_t i;
     for (i = 0; i < MAP_SIZE; i++) {
-        map[i] = tile;
+        screen_map_tiles[i] = tile;
     }
     /* Every visible row changed, so every visible row goes up: fill_all writes the map directly,
        bypassing put(), and a row that is painted but not marked dirty is a row the player never
@@ -566,11 +635,24 @@ static void paint_over(const game_state_t *g)
  * different, 0 when the state and the message are as they were. Every field the screens read is
  * in the snapshot, and the message is text the HUD does not otherwise carry, so it is compared
  * too - a new message has to repaint the message rows. */
+/* The frame's view, compared with the last one painted.
+
+   `now` is a file-scope static, not a local array. On this target that is not a style choice:
+   SDCC's sm83 gives a local array an overlay/stack frame, and the frame the diff wrote is the
+   frame the screens keep - `have_snapshot` came back 0 on every frame, `paints` advanced with
+   `frames` on an idle title screen, and a full repaint cost the loop about five emulated frames.
+   The host suite cannot see the difference, because a host's stack frame is not anybody else's
+   memory. The layout probe is what measured it: `why` said "no snapshot" with `first_arg` 0, which
+   is the shape of a flag that is set and then overwritten in the same call. */
 static uint8_t view_changed(const game_state_t *g)
 {
-    uint8_t now[SNAP_SIZE];
+    static uint8_t now[SNAP_SIZE];
     uint8_t moved = 0;
     uint8_t i;
+
+    /* Reported to the probe, and the answer to "why is this screen repainting itself". */
+    paint_why = 0;
+    paint_why_index = 0;
 
     now[0] = (uint8_t)g_screen;
     now[1] = g->player.health;
@@ -594,16 +676,25 @@ static uint8_t view_changed(const game_state_t *g)
     now[20] = weapon_mode;
     if (!have_snapshot) {
         moved = 1;
+        paint_why = 1;
     }
     else {
         for (i = 0; i < SNAP_SIZE; i++) {
             if (snapshot[i] != now[i]) {
                 moved = 1;
+                if (!paint_why) {
+                    paint_why = 2;
+                    paint_why_index = i;
+                }
             }
         }
         for (i = 0; i < MESSAGE_SIZE; i++) {
             if (snap_message[i] != message[i]) {
                 moved = 1;
+                if (!paint_why) {
+                    paint_why = 3;
+                    paint_why_index = i;
+                }
             }
         }
     }
@@ -669,7 +760,7 @@ uint16_t screen_oam_flushes(void) { return oam_flushes; }
 uint16_t screen_tile_bytes(void) { return tile_bytes; }
 uint8_t screen_widest(void) { return widest_line; }
 uint8_t screen_line_overflow(void) { return line_overflow; }
-const uint8_t *screen_map(void) { return map; }
+const uint8_t *screen_map(void) { return screen_map_tiles; }
 const uint8_t *screen_oam(void) { return staged_oam; }
 
 void screen_show(screen_t which, const game_state_t *state, uint16_t seed)
@@ -697,13 +788,17 @@ void screen_show(screen_t which, const game_state_t *state, uint16_t seed)
 
 uint8_t screen_redraw(const game_state_t *state, uint8_t first)
 {
+    paint_first = first;
     if (first) {
         have_snapshot = 0;
     }
     /* first: force the paint, and take the snapshot the next frame diffs against. */
     if (!view_changed(state)) {
+        idle_frames++;
+        publish_view();
         return 0;
     }
+    paints++;
     clear_rows_dirty();
     map_dirty = 1;
     if (g_screen == SCREEN_ROOM) {
@@ -715,6 +810,7 @@ uint8_t screen_redraw(const game_state_t *state, uint8_t first)
     else {
         paint_title();
     }
+    publish_view();
     return 1;
 }
 
@@ -731,7 +827,7 @@ void screen_flush(void)
        from row * 32, because the map's stride is 32 columns. */
     for (row = 0; row < GB_ROWS && sent < ROWS_PER_FLUSH; row++) {
         if (row_dirty[row]) {
-            vram_write_map_row(row, &map[(uint16_t)row * GB_MAP_COLS]);
+            vram_write_map_row(row, &screen_map_tiles[(uint16_t)row * GB_MAP_COLS]);
             row_dirty[row] = 0;
             sent++;
         }
@@ -743,13 +839,27 @@ void screen_flush(void)
             map_dirty = 1;
         }
     }
+#ifdef __SDCC
+    /* The drawing counters, published to the layout probe (gb_layout.h) every frame. The cartridge
+       build only: a host build has no $CB00 to write to, and the host suite reads the counters from
+       the accessors above. The DMA count is the frame-rate proof - one per frame is a frame loop
+       that keeps time, thousands is one that does not - and the flush byte count over an idle
+       stretch says whether the screens are repainting a screen that has not changed. */
+    {
+        layout_probe_t *p = (layout_probe_t *)(uint16_t)PROBE_RAM;
+        p->oam_flushes = oam_flushes;
+        p->map_flush_bytes = map_bytes;
+        p->widest = widest_line;
+        p->first_arg = paint_first;
+    }
+#endif
 }
 
 const char *screen_line_text(uint8_t row)
 {
     uint8_t col;
     for (col = 0; col < GB_COLS; col++) {
-        uint8_t tile = map[(uint16_t)row * GB_MAP_COLS + col];
+        uint8_t tile = screen_map_tiles[(uint16_t)row * GB_MAP_COLS + col];
         line_buf[col] = (tile >= GLYPH_BASE && tile < (uint8_t)(GLYPH_BASE + 96u))
                             ? (char)(tile - GLYPH_BASE + 32u)
                             : '.';

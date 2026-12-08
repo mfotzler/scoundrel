@@ -108,11 +108,21 @@ checks, 878 shared-scenario checks, 159 mutants all killed, 5 luna manifests pla
 - [x] The DMG constraints proven in code, not assumed: every line ≤ 20 columns at its widest
       possible value, every card face within the tile budget, the cursor sprite within OAM, and the
       state **not** at a hardcoded `$C0xx` (the runtime's `shadow_oam` owns `$C100`).
-      (Done, and this is where the port's one real bug lived: the state was pinned at `$C1A0`, which
-      is exactly where SDCC continues `.bss` after the OAM shadow, so the tile map was drawn over the
-      game. `gb/src/ui/gb/gb_layout.h` now states the whole work-RAM contract with compile-time
-      asserts, and the ROM check reads the state at `$C700` to prove it. The `__at` annotation only
-      applies when the "is this SDCC" test is `__SDCC`, which is the second half of that trap.)
+      (Done, and this is where the port's real bugs lived - four of them, all silent, all in WRAM
+      placement: - the state was pinned at `$C1A0`, exactly where SDCC continues `.bss` after the OAM shadow, so
+      the tile map was drawn over the game; - SDCC ignores `__at` on a `static`, so the staged map landed on the state's page while looking
+      perfect - the annotation only works on a global with external linkage; - a pinned page inside `.bss` is zeroed by the crt0's boot clear (the clear reaches `$C200` and
+      past, caught by a write breakpoint on the map's first byte hitting at PC `$DA7`); - the DMA source was the runtime's `shadow_oam` at `$C100`, whose page SDCC allocates `.bss`
+      across, so every frame's 160-byte sprite copy wrote over the linker's variables - one of them
+      the screens' "a snapshot exists" flag - and the game repainted its screen every frame at five
+      emulated frames a pass. The screenshots were perfect. The host suite passed.
+
+      `gb/src/ui/gb/gb_layout.h` states the contract with compile-time asserts for what SDCC can fold,
+      and the pinned pages are above the linker's data: map `$C600`, state `$CA00`, probe `$CB00`, DMA
+      source `$CE00`. What an assert cannot see, the cartridge reports: a `layout_probe_t` at `$CB00`
+      carries the sizes the compiler built, every field's offset, the address each pinned object
+      really got, and the frame's drawing counters. That probe is what caught the fourth bug and what
+      keeps the other three from coming back.)
 
 ## Phase 4 — the host test suites
 
@@ -136,36 +146,50 @@ checks, 878 shared-scenario checks, 159 mutants all killed, 5 luna manifests pla
 
 ## Phase 5 — the ROM, measured on the emulator
 
-- [x] `build({output:'rom'})`: the header patched by the build (logo, checksums, cart type,
-      `$0143 = 0x00` for DMG), the ROM within one 32 KB ROM-only cart, and the map recorded
-      (`s__DATA`, `_BSS` ends, so `shadow_oam` at `$C100` cannot collide with the state).
-      (Done: 32 768 bytes, the manifest in `gb/tools/gb_rom.mjs`. The link map is _not_ emitted by
-      the WASM build, so the layout is recorded by assertion instead: every big array is pinned in
-      `gb_layout.h`, and the ROM check reads the state at `$C700` to prove it. That substitution is
-      the honest version of the task, and it is the one that caught the collision.)
+- [x] `build({output:'rom'})`: the header, the ROM within one 32 KB ROM-only cart, and the layout
+      recorded. (Done: 32 768 bytes from the manifest in `gb/tools/gb_rom.mjs`, and the link is
+      deterministic - the same 32 768 bytes from either output path, measured `f91f969f…` twice.
+      Two substitutions had to be made, and both are recorded rather than glossed. **The header:**
+      the link's own pass is rgbfix, which writes the logo, both checksums and `$0143 = 0x00`, leaves
+      the title `$FF`-padded, and fills the cart-size bytes with its defaults - `$0147 = 0x03` (MBC1 +
+      RAM) and `$0149 = 0x02` (8 KB RAM) on a cart with neither - so `node gb/tools/patch_title.mjs`
+      is a build step, and `--check` fails a ROM that skipped it. **The map:** the WASM build emits no
+      link map and no symbols, so the layout is not `s__DATA` and `_BSS` end numbers; every big array
+      is pinned in `gb_layout.h`, the cartridge reports what the compiler made of it (the probe at
+      `$CB00`), and the emulator checks read both. That substitution is the honest version of the
+      task, and it is the version that caught the collisions.)
 - [x] It boots and renders: `frame({op:'verify'})` says `verified:true`, `background({view:'renderState'})`
       shows LCDC as asked, `tiles({op:'png'})` shows the pool, `palette({source:'live'})` shows BGP.
       (Done: verified at the title, in the room, and after play; LCDC `$9B` read back — BG and
       sprites on, tile block `$8000`, map `$9C00` — BGP `$E4`, OBP0 `$E4`.)
 - [x] The discipline asserted, not eyeballed: OAM DMA runs from the HRAM stub, the OAM shadow is
       page-aligned, no VRAM write happens outside vblank, and a long run **with input** is stable.
-      (Done as far as the emulator lets it be asserted: the DMA register reads `$C1`, the shadow's
-      page, after real play; 480 frames of mixed buttons stay `verified:true` with no blank screen
-      and no crash loop; every VRAM write goes through the shim, which is called after `wait_vblank`,
-      and the suite bounds what one flush may write. The emulator exposes no PPU mode window to
-      check a write against, so "outside vblank" is enforced by the call graph and the budget, not
-      observed — recorded here rather than claimed.)
+      (Done as far as the emulator lets it be asserted: the DMA register reads `$CE`, the page the
+      port pins for itself, and the probe reports the same address, so a source that drifts back onto
+      a `.bss` page fails the check; 900 frames of mixed buttons stay `verified:true` with no blank
+      screen and no crash loop, the probe's frame counter advancing all the way; every VRAM write goes
+      through the shim, which is called after `wait_vblank`, and the suite bounds what one flush may
+      write. The emulator exposes no PPU mode window to check a write against, so "outside vblank" is
+      enforced by the call graph and the budget, not observed — recorded here rather than claimed.)
 - [x] A scripted playthrough, driven by `input` and read out of WRAM: the engine's fields checked at
-      each press — health, room, deck length, the engagement list, the status. (Done at `$C700`, the
-      offsets listed in `gb/README.md`: START deals health 20 / deck 40 / room 4; a monster costs its
-      rank — 20 to 8 for a queen; the room compacts; health 0 sets `status = LOST`. There are no
-      symbols in the WASM build's output, so the state is read by the layout's offsets, which is
-      what the layout header is for.)
+      each press — health, room, deck length, the engagement list, the status. (Done at `$CA00`, at
+      the offsets listed in `gb/README.md` and confirmed by the probe: START deals health 20, weapon
+      `0xFF`, attached count 0, room length 4, deck length 40, status 0, score −186; engaging runs
+      engaged_count 1 then 2, the room completes at deck 37, health moves by what the cards do, and
+      health 0 sets `status = 2 (GAME_LOST)` with the end screen drawing `SCORE -166`,
+      `HEALTH LEFT 0`, `SEED -5585`. Two limits, learned the hard way and now written into the checks:
+      the state's **scalar** fields read back truthfully, and its **card arrays do not** — 32 of the
+      40 live deck bytes read outside the card range, stably, so the core's WRAM mirror is not a
+      source of card identity and no check asks it for any. Card faces are proven on the host suite,
+      where the tiles decode back as rank and suit.)
 - [x] `frame({op:'flash'})` over a real stretch of play (the DMG's high-contrast 4-grey palette is
       exactly the case worth checking), and screenshots kept as the visual record. (Done: 900 frames
-      of scripted play, `verdict: ok`, `checkOk: true` — its 8 Hz control fails as it must.
-      Screenshots of the title, the room and a played room are in `build/` (gitignored), and
-      `gb/README.md` describes what each shows.)
+      of scripted play at the default bounds, `verdict: ok`, `checkOk: true` — its 8 Hz control fails
+      as it must; 1 flash in a second, 0 fields, no flicker, motion 0.0017. The input schedule is part
+      of the check: the same 900 frames with nobody touching the pad measure motion 0.00026 and fail
+      as "the frames hardly change: this run proves nothing", which is the right verdict for a card
+      game's idle screen. Screenshots of the title, the room and the end screen are in `build/`
+      (gitignored), and `gb/README.md` describes what each shows.)
 - [ ] A `symbols`/`disasm` pass over the built ROM: the engine's routines exist, and the size of the
       code is recorded. (Partly, and the gap is named: the WASM build emits no symbol table, so a
       `symbols` pass has nothing to read. A disassembly of a chosen range works and is how the frame
@@ -181,9 +205,11 @@ checks, 878 shared-scenario checks, 159 mutants all killed, 5 luna manifests pla
       (the build is the WASM toolchain, not a host compiler) — with the `snes.sh` shape, including
       the container fallback for a host with no `cc`.
 - [x] `gb/README.md`: the layout, the build incantation, the memory map this port uses, the frame
-      budget with the measurements, and the footguns as they were met here. (Done: the work-RAM
-      table, the state's byte offsets, the five gates with their counts, and each platform trap with
-      the code that answers it.)
+      budget with the measurements, and the footguns as they were met here. (Done: the work-RAM table,
+      the state's byte offsets, a section on the probe and why an address in a comment is a claim, the
+      gates with their counts — the emulator gate at 14 checks — the frame budget as measured
+      (0.143 ms mean), the flash run with its numbers, and each platform trap with the code and the
+      measurement that answers it.)
 - [x] Root `README.md` and `TASKS.md`: the Game Boy port listed beside the CLI, web and SNES ones,
       with its gates. (Done.)
 - [x] The **SNES gates re-run** on this branch: the engine copy must not have made the two ports
@@ -208,24 +234,48 @@ checks, 878 shared-scenario checks, 159 mutants all killed, 5 luna manifests pla
 What the gates answered, on this branch, in one place. Every number here is a run's output, not an
 estimate.
 
-| Gate                            | Result                                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `make -C gb/test test`          | rules **153 580** checks, screens **481**, shared scenarios **878**, engine sync **8 files byte-identical**         |
-| `node gb/tools/mutate.mjs`      | **159 mutants: 159 killed, 0 survived, 0 unapplied**; the tree's digest is unchanged by the run                     |
-| `python3 gb/tools/check_art.py` | `ART OK` — 256 tiles, 4 096 bytes, 2bpp round trip, every sprite tile below 128, every literal in `gb/src` drawable |
-| `gb/tools/gb.sh rom`            | manifest complete: 9 translation units, 12 headers, crt0, `codeLoc 0x150` — every file present                      |
-| `scoundrel.gb`                  | 32 768 bytes, one 32 KB ROM-only DMG cart (`$0143 = 0x00`), header patched by the build                             |
-| `frame({op:'verify'})`          | `verified:true` at the title, in the room, and after play; four colours, 2 599–3 330 non-dominant pixels            |
-| `frame({op:'timing'})`          | 300 frames: **0.187 ms mean**, 0.201 ms p95, 0.346 ms max — of a 16.7 ms frame; `contention.exclusive:true`         |
-| The state at `$C700`            | title: all `0xFF` (no game yet). START: health 20, room length 4, deck length 40, status 0                          |
-| A monster                       | a queen takes 20 → 8; the room compacts; `engaged_count` rises; health 0 sets **status 2 (`GAME_LOST`)**            |
-| `input({op:'sequence'})`        | 480 frames of mixed buttons: `verified:true`, no blank screen, no crash loop                                        |
-| VRAM, idle                      | the visible map and the tile block read **byte-identical over 300 idle frames** — an idle frame writes nothing      |
-| OAM discipline                  | the DMA register reads **`$C1`** after play; the cursor is four sprites (y 56/88, x 8/40, tiles 12/13/14/15)        |
-| `frame({op:'flash'})`           | 900 frames of scripted play: `verdict:'ok'`, `checkOk:true`; its 8 Hz strobe control fails as it must               |
-| `make -C snes/test test`        | green on this branch: rules 153 580, UI 65 112, scenarios 878                                                       |
-| `npm run check`                 | typecheck, lint, format, tests — the shared scenarios included                                                      |
-| `./snes/tools/snes.sh luna`     | 5 manifests on the SNES ROM: **5 passed, 0 failed**                                                                 |
+| Gate                                                                 | Result                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make -C gb/test test`                                               | rules **153 580** checks, screens **481**, shared scenarios **878**, engine sync **8 files byte-identical**                                                                                                                                                                                                            |
+| `node gb/tools/mutate.mjs`                                           | **159 mutants: 159 killed, 0 survived, 0 unapplied**; the tree's digest is unchanged by the run                                                                                                                                                                                                                        |
+| `python3 gb/tools/check_art.py`                                      | `ART OK` — 256 tiles, 4 096 bytes, 2bpp round trip, every sprite tile below 128, every literal in `gb/src` drawable                                                                                                                                                                                                    |
+| `gb/tools/gb.sh rom`                                                 | manifest complete: 9 translation units, 12 headers, crt0, `codeLoc 0x150`, the post-build header step — every file present, then `patch_title.mjs --check` on the ROM in the tree: **ok**                                                                                                                              |
+| `node gb/tools/patch_title.mjs --check`                              | `SCOUNDREL` at `$0134`, logo true, `$0143 0x00` (DMG), `$0147 0x00` (ROM only), `$0148 0x00`, `$0149 0x00` (no RAM), licensee `0x33`, header checksum `0x04`, global `0x69b2` — all true. The linked binary before the step: title `$FF`-padded, `$0147 0x03`, `$0149 0x02`, **and `--check` fails it**                |
+| `scoundrel.gb`                                                       | 32 768 bytes, one 32 KB ROM-only DMG cart; the link is deterministic (`f91f969f…` from two output paths), the patched ROM is `de0268cd…`                                                                                                                                                                               |
+| the layout probe at `$CB00`                                          | magic `0x5C4B`, `sizeof(game_state_t)` **75**, `sizeof(game_status_t)` **1**, offsets `0,1,2,15,16,20,21,65,66,67,69,70,71,74`, and the addresses the code uses: game `$CA00`, probe `$CB00`, map `$C600`, DMA source `$CE00`                                                                                          |
+| `frame({op:'verify'})`                                               | `verified:true` at the title, in the room and at the end screen; four colours; 6 169 non-dominant pixels on the title                                                                                                                                                                                                  |
+| `frame({op:'timing'})`                                               | 300 frames: **0.143 ms mean**, 0.110 ms min, 0.173 ms p95, 0.181 ms max — of a 16.7 ms frame; `contention.exclusive:true`; the core renders on the CPU, so `gpuMs.available:false`                                                                                                                                     |
+| The state at `$CA00`                                                 | boot: 67 of 75 bytes are `0xFF`, and the 8 that are not (1, 7, 23, 39, 45, 47, 51, 55) are never written — a write breakpoint on `$CA01` for `0xEF` is silent over 600 frames, so they are the emulator's fill. START: health 20, weapon `0xFF`, attached count 0, room length 4, deck length 40, status 0, score −186 |
+| A room, played                                                       | `engaged_count` 1 → 2, then 0 with the room back to length 4 and the deck down to 37; health moves by the cards (17 → 20 → 15 with the potion), the score rises as monsters leave the deck; health 0 sets **status 2 (`GAME_LOST`)**                                                                                   |
+| The end screen                                                       | the map at `$C600`, read in the call that reached it, decodes as `SCORE -166`, `HEALTH LEFT 0`, `SEED -5585` (the seed's sign is a known cosmetic defect, named below)                                                                                                                                                 |
+| 900 frames of mixed input                                            | `verified:true`, no blank screen, no crash loop; the probe's counters advanced the whole way: **585 passes, 79 paints, 507 frames painting nothing**                                                                                                                                                                   |
+| An idle screen                                                       | over 300 idle frames: **150 passes, 150 idle, 0 paints, 150 OAM DMAs** — an idle frame paints nothing. The core reads the map mirror as blanks between frames, so this cannot be asked of VRAM: the cartridge reports it, and the mock suite asserts the byte budget on the staged map                                 |
+| OAM discipline                                                       | the DMA register reads **`$CE`** and the probe reports `oam_src_addr` `$CE00`; the cursor is four sprites (`56,8,12,0` `56,40,13,0` `88,8,14,0` `88,40,15,0`)                                                                                                                                                          |
+| `frame({op:'flash'})`                                                | 900 frames of scripted play, default bounds: `verdict:'ok'`, `checkOk:true`; its 8 Hz strobe control fails as it must; 1 flash in a second, 0 fields, no flicker, motion 0.0017. The same frames with no input measure 0.00026 and fail as "this run proves nothing"                                                   |
+| `make -C snes/test test`                                             | green on this branch: rules **153 580** (the two new tests are in both ports' suites), UI **65 112**, scenarios **878**                                                                                                                                                                                                |
+| `node snes/tools/mutate.mjs`                                         | the SNES tree, after its suite grew: **159 mutants: 159 killed, 0 survived, 0 unapplied**                                                                                                                                                                                                                              |
+| `npm run check`                                                      | typecheck, lint, format, **187** tests — the shared scenarios included                                                                                                                                                                                                                                                 |
+| `LUNA=snes/luna_v1.44.0_linux_x86_64/luna ./snes/tools/snes.sh luna` | the container builds `scoundrel.sfc`, then 5 manifests play it: **5 passed, 0 failed, 0 skipped**                                                                                                                                                                                                                      |
 
 The engine's hashes, as `sync-test` prints them, are the port's claim to be one rules module in two
 cartridges; the 159 mutants are the claim that the tests can see it.
+
+## Known, and open
+
+- **A seed prints as a signed number.** The end screen draws `SEED -5585` where the title drew
+  `SEED 12345`, because the seed is a `uint32_t` spelled with the signed formatter. The seed is
+  correct — the same frame deals the same deck, which `tools/seed_probe.c` proves over the engine the
+  cartridge runs — and the string is the port's, not the rules'. Cosmetic, and named rather than
+  hidden.
+- **No symbol table.** The WASM build emits none, so Phase 5's `symbols`/`disasm` item stays open and
+  the layout is carried by the probe instead (see Phase 5).
+- **The core's readback is limited, and the gate is written around it.** Its VRAM window reads the
+  map back scrambled and shows no change across frames that visibly changed. Its WRAM window reads
+  the state's **scalars** truthfully (`health`, `deck_length`, `status`, `score` — the numbers the
+  rules assert) and its **card arrays** as values outside the card range, stably. A read of the map
+  page taken a frame after a screen change can return the page mid-repaint (blanks where
+  `HEALTH 20/20 DECK 40` is on screen), and a `breakpoint({on:'write'})` search steps the emulator
+  from boot, so the session's state after one is not the state the run left. So every ROM-side claim
+  comes from `frame({op:'verify'})`, a screenshot, the tile numbers at `$C600` read in the call that
+  reaches the screen, the state's scalar fields at `$CA00`, or the probe at `$CB00` — and the probe
+  is the only channel for "is the game painting?", because nothing else will answer it.

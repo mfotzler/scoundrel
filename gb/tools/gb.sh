@@ -84,8 +84,14 @@ mutation)
     ;;
 rom)
     # The cartridge is built by romdev, whose WASM toolchain carries SDCC's sm83 port: no host
-    # compiler is involved, and the manifest below is the whole recipe.
+    # compiler is involved, and the manifest below is the whole recipe. SDCC links an empty
+    # cartridge header, so the manifest names a post-build step - patch_title.mjs - and this prints
+    # it, then verifies the ROM in the tree against it. A ROM that has not had the step run fails
+    # here, which is the point: the header is what makes the image a cartridge.
     node "$GB/tools/gb_rom.mjs"
+    if [ -f "$GB/scoundrel.gb" ]; then
+        node "$GB/tools/patch_title.mjs" --check
+    fi
     ;;
 clean)
     if command -v cc >/dev/null 2>&1; then

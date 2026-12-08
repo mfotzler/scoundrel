@@ -1,5 +1,7 @@
 # Build outputs
 *.gb
+# the toolchain's log, written beside the ROM it links
+*.gb.build.log
 *.o
 *.rel
 *.ihx

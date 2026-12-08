@@ -41,14 +41,15 @@ make -C gb/test test         # the rules, the screens, the shared scenarios, the
 ./gb/tools/gb.sh rom         # the build manifest the ROM is made from
 ```
 
-| Gate                      | Checks                     | What it is, and what only it can see                                                                                                                                                                                                                                                                                                                            |
-| ------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test/test_rules.c`       | 153 580                    | The rules, unit tested. The deck, the register, the shuffle, the room's three actions, every effect of every kind of card, the win, the loss, the score. Includes the register's exact first values and the deck a named seed deals, which is what makes "the same seed, both cartridges" a tested fact.                                                        |
-| `test/test_ui.c`          | 481                        | The screens and the pad against `test/mock/`: the wording read back off the tiles, **every card face read back as its own rank and suit**, the cursor's four sprites, one OAM DMA per frame, a frame's map writes bounded by one vblank, an idle frame writing **nothing**, sprite tiles inside the block the sprites can reach, no line wider than 20 columns. |
-| `test/fixtures.c`         | 878                        | `snes/fixtures/cases.txt` — the scenarios the TypeScript suite reads, checksum-pinned. The oracle: the rules move to it, never the other way.                                                                                                                                                                                                                   |
-| `test/Makefile sync-test` | 8 files                    | `gb/src/game` is `snes/src/game`, byte for byte, with each file's hash printed. This is why the port can be trusted: it is not a second implementation.                                                                                                                                                                                                         |
-| `snes/tools/mutants.tsv`  | 159 mutants, 159 killed    | The rules stated wrongly, one at a time, applied to a copy of this tree and run through `make gate`. A mutant that passes is a rule these tests cannot see.                                                                                                                                                                                                     |
-| the emulator gate         | verify, playthrough, flash | The real ROM on gambatte: the title renders, START deals a legal game read out of `$C700`, a monster costs its rank in health, health 0 sets `GAME_LOST`, the DMA reads page `$C1`, 480 frames of mixed input stay verified, and 900 frames pass the photosensitive-flash check with its control failing as it must.                                            |
+| Gate                       | Checks                  | What it is, and what only it can see                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test/test_rules.c`        | 153 580                 | The rules, unit tested. The deck, the register, the shuffle, the room's three actions, every effect of every kind of card, the win, the loss, the score. Includes the register's exact first values and the deck a named seed deals, which is what makes "the same seed, both cartridges" a tested fact.                                                                                                                                                                                                                                             |
+| `test/test_ui.c`           | 481                     | The screens and the pad against `test/mock/`: the wording read back off the tiles, **every card face read back as its own rank and suit**, the cursor's four sprites, one OAM DMA per frame, a frame's map writes bounded by one vblank, an idle frame writing **nothing**, sprite tiles inside the block the sprites can reach, no line wider than 20 columns.                                                                                                                                                                                      |
+| `test/fixtures.c`          | 878                     | `snes/fixtures/cases.txt` — the scenarios the TypeScript suite reads, checksum-pinned. The oracle: the rules move to it, never the other way.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `test/Makefile sync-test`  | 8 files                 | `gb/src/game` is `snes/src/game`, byte for byte, with each file's hash printed. This is why the port can be trusted: it is not a second implementation.                                                                                                                                                                                                                                                                                                                                                                                              |
+| `snes/tools/mutants.tsv`   | 159 mutants, 159 killed | The rules stated wrongly, one at a time, applied to a copy of this tree and run through `make gate`. A mutant that passes is a rule these tests cannot see.                                                                                                                                                                                                                                                                                                                                                                                          |
+| `gb/tools/patch_title.mjs` | header, checksums       | `--check` on the built ROM: the title, the Nintendo logo, `$0143 0x00` (DMG only), `$0147 0x00` (ROM only, no battery), `$0148 0x00`, `$0149 0x00` (no RAM), the licensee, and both checksums. The link's own header pass is rgbfix, which fills the logo, both checksums and `$0147 0x03` / `$0149 0x02` — an MBC1 cart with 8 KB of RAM this port does not have. `--check` fails a ROM that has not had the step, so the step is part of the build, not decoration.                                                                                |
+| the emulator gate          | 14 checks               | The real ROM on gambatte: the header, the layout probe reporting the documented layout, the title rendering, START dealing a legal game read out of the state at `$CA00`, a monster costing its rank in health, a room completing on its third card, health 0 setting `GAME_LOST`, the DMA register reading page `$CE`, the cursor as four sprites in OAM, an idle frame painting **nothing**, 900 frames of mixed input staying verified, a frame costing 0.143 ms, and the photosensitive-flash check passing with its control failing as it must. |
 
 The mutation list is the SNES port's. That is deliberate: one rules module, one list of wrong rules,
 two cartridges. The gate copies this tree and the shared scenarios into a temp directory, so the
@@ -66,31 +67,76 @@ node gb/tools/gb_rom.mjs --json  # the same, as one JSON object
 ```
 
 `output: "project"` does not compile nested `.c` files, so the ROM is built with `output: "rom"`
-from that manifest. `gb/tools/gb_rom.mjs` prints the ten emulator checks the built ROM is held to.
+from that manifest, and `node gb/tools/patch_title.mjs` runs straight after it. The link's own header
+pass is a bundled rgbfix: it writes the logo, both checksums and the platform byte, leaves the title
+window `$FF`-padded, and fills the cart-size bytes with its defaults — `$0147 0x03` (MBC1 + RAM) and
+`$0149 0x02` (8 KB of cartridge RAM), on a cart with no MBC, no RAM and no battery. The patch is
+where the cartridge says what it is, and it recomputes both checksums for the corrected bytes.
+`gb/tools/gb_rom.mjs` prints that step, the fourteen emulator checks the built ROM is held to, and what
+the last run of the gate measured; `gb.sh rom` prints the manifest and then verifies the ROM in the
+tree. The link is deterministic — the same sources, the same 32 768 bytes, from either output path.
 
 ## The layout, stated once
 
 `src/ui/gb/gb_layout.h` is the work-RAM contract, page by page:
 
 ```
-$C000-$C1FF  the linker's .data/.bss: the text buffers, the snapshot, the counters
-$C100-$C19F  shadow_oam — the runtime's, page aligned because an OAM DMA latches only the page of
-             its source and copies 160 bytes from `$XX00`
-$C200-$C5FF  the staged BG map (screen.c)
-$C700-$C74A  the game state (ui.c)
+$C000-$C1FF  WRAM0: the linker's .data/.bss — the text buffers, the snapshot, the counters — cleared
+             by the crt0 at boot, and the clear reaches $C200 and past
+$C100-$C19F  shadow_oam — the runtime's, page aligned because an OAM DMA latches only the page of its
+             source and copies 160 bytes from `$XX00`. The linker's .bss is allocated across this
+             page, so nothing this port relies on may live here
+$C600-$C9FF  the staged BG map: 32×32 tile numbers (screen.c)
+$CA00-$CA4A  the game state (ui.c)
+$CB00-$CBC9  the layout probe (ui.c): the layout as the compiler built it, and the frame's account
+$CE00-$CE9F  oam_src — the port's OAM DMA source, page aligned and clear of the linker's data
 ```
 
 The state's byte offsets, which the emulator checks read: health 0, weapon 1, attached 2..14,
 attached count 15, room 16..19, room length 20, deck 21..64, deck length 65, status 66, score 67,
 must-complete 69, potion-used 70, engaged 71..73, engaged count 74. SDCC puts an enum in one byte on
-this target, so the state is 75 bytes and offset 75 is past it.
+this target, as the 65816 does, so the state is 75 bytes and the list carries over from the SNES
+port's `ui.h` unchanged.
+
+## The probe, because an address in a comment is a claim
+
+Two of the three facts a layout is made of are link-time facts, and no assert in the language can
+see them: where the linker put a pinned array, and what a field's offset came to. SDCC folds one
+layout fact at compile time — `sizeof` — and refuses the rest: its `offsetof` does not parse in a
+constant expression, and an address-of expression is "not a constant expression" in a
+`_Static_assert`. So the cartridge reports its own layout: `layout_probe_t probe` at `$CB00`, filled
+at boot from `sizeof` and from fields taken off a null pointer, and read by the emulator checks.
+
+Measured off the built ROM: state 75 bytes, `game_status_t` 1 byte, offsets
+`0 1 2 15 16 20 21 65 66 67 69 70 71 74`, `game` at `$CA00`, the probe at `$CB00`, the map at `$C600`,
+the DMA source at `$CE00`. The prose in `gb_layout.h` had claimed a 76-byte state and a 2-byte enum
+before the probe answered, which is exactly the kind of thing the probe is for.
+
+The probe's second half is the drawing's own account — frames, OAM DMAs, map bytes flushed, the
+widest line, how many frames repainted and how many painted nothing, the 21-byte view snapshot, the
+message and its copy, the dirty-row list, and the two flags the view diff reads. It is the only
+channel the drawing has: the core's `gb_vram` mirror reads the map back scrambled and shows no change
+across frames that visibly changed, so "is the game painting?" cannot be asked of VRAM — and a screen
+that repaints itself looks exactly like a screen that does not.
+
+The WRAM window is limited the same way, in one direction each. The state's **scalars** read back
+truthfully — `health`, `weapon`, `room_length`, `deck_length`, `status`, `score`, `engaged_count` at
+the offsets above, which is what the rules check is aimed at. Its **card arrays** do not: 32 of the 40
+live deck bytes read outside the card range, and they read that way stably, so it is the mirror and not
+the game. Card identity is therefore proven on the host suite, where the tiles decode back as rank and
+suit, and on the cartridge by what a card does. Two more quirks, both measured, both worked around: a
+map-page read taken a frame after a screen change can land mid-repaint (blanks where
+`HEALTH 20/20 DECK 40` is on screen), so the gate reads the page in the call that reaches the screen;
+and a `breakpoint({on:'write'})` search steps the emulator from boot, so a state read has to come from
+the run that produced it.
 
 ## The frame budget, measured
 
-`frame({op:'timing'})` over 300 frames with a room in play: **0.159 ms** min, **0.187 ms** mean,
-0.201 ms p95, 0.346 ms max — out of a 16.7 ms frame. The core is gambatte, software rendered, so that
-number is the whole frame: the engine call, the snapshot diff, the staged draws and the flush. There
-is no GPU pass to time (`gpuMs.available: false`), and the run reported `contention.exclusive: true`.
+`frame({op:'timing'})` over 300 frames with a room in play, measured on the current ROM: **0.110 ms**
+min, **0.143 ms** mean, 0.164 ms p50, 0.173 ms p95, 0.181 ms max — out of a 16.7 ms frame. The core is
+gambatte, software rendered, so that number is the whole frame: the engine call, the snapshot diff,
+the staged draws and the flush. There is no GPU pass to time (`gpuMs.available: false`), and the run
+reported `contention.exclusive: true`.
 
 What that budget is spent on:
 
@@ -103,10 +149,15 @@ What that budget is spent on:
 | an idle frame       | **0 bytes**                           | the snapshot diff, `screen_redraw` |
 
 The last row is the one a card game lives on: the screen sits still between presses, and the ROM was
-measured doing exactly that — the visible map and the tile block read **byte-identical over 300 idle
-frames**, with the four cursor sprites live in OAM (y 56 and 88, x 8 and 40, tiles 12..15) and the DMA
-register reading `$C1`, the page `shadow_oam` is on. The suite asserts the same facts on the staged
-map and the staged OAM, where they can be checked byte for byte.
+measured doing exactly that — over 300 idle frames the probe's `idle_frames` grew by 150 and its
+`paints` did not move **at all** (150, because a loop pass costs two emulated frames at this frame
+rate), with the four cursor sprites live in OAM (y 56 and 88, x 8 and 40, tiles 12..15) and the DMA
+register reading `$CE`, the page the port's own DMA source is on. The suite asserts the same facts on
+the staged map and the staged OAM, where they can be checked byte for byte; the probe is what asserts
+them on the cartridge, where the core will not read VRAM back.
+
+That was 150 paints out of 150 passes before the DMA source moved. Every frame repainted, and a pass
+cost five emulated frames, for a game whose screen sits still. The screenshots were perfect.
 
 ## Controls
 
@@ -122,6 +173,15 @@ A game's seed comes from the frame START was pressed on, using the SNES port's f
 (`frame * 2654435761 + 12345`), so a frame number names the same deck on both cartridges.
 `tools/seed_probe.c` answers what a frame deals, with the engine the cartridge runs.
 
+## The ROM on the emulator, measured
+
+`frame({op:'flash'})` over 900 frames of a run that plays, at the default bounds: `verdict:'ok'`,
+`checkOk:true` — its 8 Hz full-screen control fails as it must, so the check proves something.
+Measured: 1 flash in a second (red 0), 0 fields, no flicker, hardest two-frame rise 0.510, motion
+0.0017. The input schedule is part of the check: the same 900 frames with nobody touching the pad
+measure motion 0.00026 and fail as "the frames hardly change: this run proves nothing", which is the
+right verdict for a card game's idle screen and the reason the run has to be a run.
+
 ## The platform's traps, and what the code does about each
 
 Every one of these is silent: the game keeps running, and shows a wrong screen.
@@ -135,12 +195,42 @@ Every one of these is silent: the game keeps running, and shows a wrong screen.
   uploads at most 8 rows of the visible map per frame (160 bytes, a quarter of the window) and
   finishes the rest over the next frames; the suite asserts the bound, and that an idle frame
   writes nothing at all.
-- **The DMA latches a page, not an address.** `shadow_oam` is pinned at `$C100`; `gb_layout.h` keeps
-  the map and the state on their own pages, and the ROM check reads the DMA register back as `$C1`.
+- **The DMA latches a page, not an address.** The transfer copies 160 bytes from `$XX00`, where `$XX`
+  is the page byte of whatever address it is handed, so the source has to be page aligned — and the
+  page has to be one nothing else writes. The port's source is its own `oam_src` at `$CE00`, and the
+  ROM check reads the DMA register back as `$CE`.
+- **The runtime's `$C100` shadow is not a safe DMA source**, and using it was this port's worst
+  defect. `shadow_oam` is an absolute object at `$C100`, and SDCC allocates `.bss` **across that
+  page** — a write breakpoint on `$C100` for the value 0 hits in the crt0's boot clear. So the
+  160-byte sprite copy that runs every frame wrote 160 mostly-zero bytes over the linker's variables,
+  and one of them was the screens' "a snapshot exists" flag. The flag came back 0, every frame
+  repainted the whole screen, and a frame pass cost five emulated frames. Nothing about the game
+  looked wrong and the host suite passed. The probe's counters said a screen was repainting; `why`
+  said "no snapshot" with the caller's `first` argument 0, which named the flag; the flag's address,
+  on the DMA page, said the rest.
 - **A pinned global is only pinned if the macro fires.** SDCC's annotation is `__at`, and the test for
   "is this SDCC" is `__SDCC` — it defines that and _not_ `SDCC`. Get it wrong and the arrays float
-  into `.bss` with a compile-clean shrug. The first ROM's state lived under the tile map for exactly
-  this reason; the layout header's asserts and the emulator check are what keep it honest.
+  into `.bss` with a compile-clean shrug.
+- **The annotation does nothing on a `static`.** A `static` pinned array compiles, links, and lands
+  wherever the linker puts it. The staged map did that onto the state's page: the screens drew tile
+  numbers over the player's health, looked fine, and `$CA00` read tile numbers. Every pinned array
+  here has external linkage and a name that says who owns it.
+- **A pinned page inside `.bss` is zeroed at boot and scribbled after.** `.bss` starts at `$C000` and
+  the crt0 clears it, reaching `$C200` and past — measured with a write breakpoint on the map's first
+  byte, which hit at PC `$DA7` in the boot code. The staged map sat there for a while, and its tile
+  numbers kept turning to blanks between repaints.
+- **The annotation has to be on both halves.** A bare definition against an annotated `extern` fails
+  as `extern definition for 'screen_map_tiles' mismatches with declaration` — the one trap of the
+  four that reports itself. `GB_AT` in `gb_layout.h`, the definition in `screen.c` / `ui.c` and the
+  matching `extern` in `screen.h` / `ui.h` are the pattern; the probe's `game_addr` and `map_addr` are
+  the proof.
+- **A byte-copy loop through a generic pointer is the platform's #1 trap.** SDCC sm83 miscompiles
+  `dst[i] = src[i]` when the destination is an absolute / `__xdata` object, and the failure writes
+  through the return address. Adding a 75-byte state mirror to the probe did exactly that: the frame
+  loop stopped, input stopped registering, and the CPU sat near `$002B`. The build's pre-flight lint
+  names the pattern (`xdata-copy-miscompile`), and the runtime's `memcpy_vram` is the sanctioned copy
+  — with its own catch: it spins on a destination that is not VRAM, so it is for VRAM and nothing
+  else. The mirror is out; the probe reports the layout and the frame, which is what the checks need.
 - **Sprites read the lower 4 KB of the tile block only.** `assets/art.h` keeps every tile a sprite
   draws below 128, `tools/check_art.py` proves it, and the suite reads the OAM bytes back to prove
   the screens obey it.

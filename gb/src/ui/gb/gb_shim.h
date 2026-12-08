@@ -12,8 +12,9 @@
      `screen_flush()`, which is inside a vblank. The recorder counts the bytes so a frame that
      redraws while the state is idle fails a test.
    - **The OAM DMA goes first.** The transfer halts the CPU for ~160 cycles, and it takes only
-     the source's address page, so it is issued from the runtime's page-aligned shadow at $C100
-     before any tile byte is written.
+     the source's address page, so it is issued from the port's page-aligned `oam_src` at $CE00
+     (gb_layout.h) before any tile byte is written - and not from the runtime's shadow at $C100,
+     whose page the linker's .bss is allocated across.
 */
 
 #ifndef GB_UI_GB_SHIM_H

@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "src/game/game.h"
+#include "src/ui/gb/gb_layout.h" /* GB_AT and MAP_RAM, for the staged map's declaration */
 
 /* The visible window is 20x18 tiles; the map is 32x32 and only that corner is ever uploaded. */
 #define GB_COLS 20u
@@ -88,6 +89,14 @@ void screen_say(const char *text);
 const char *screen_message(void);
 
 /* ── diagnostics: for the host suite, and for a debugger reading WRAM ─────────────────── */
+/* The staged map itself, pinned at MAP_RAM. It is declared here with the annotation and the exact
+   size, as gb_runtime.h declares `shadow_oam` (`extern __at (0xC100) uint8_t shadow_oam[160];`),
+   and defined in screen.c with the same annotation and the same size. SDCC rejects the pair when
+   they disagree - "extern definition for `screen_map_tiles' mismatches with declaration" - and an
+   unsized `extern uint8_t a[];` against an annotated definition is one of the ways to disagree.
+   The layout probe reports the address the code uses, which is how the emulator check knows the
+   pin took. */
+extern GB_AT(MAP_RAM) uint8_t screen_map_tiles[MAP_RAM_BYTES];
 const uint8_t *screen_map(void);   /* GB_MAP_COLS * GB_MAP_ROWS tile numbers, staged */
 const uint8_t *screen_oam(void);   /* 160 staged sprite bytes, 4 per sprite: Y X tile attr */
 uint16_t screen_map_bytes(void);   /* tile bytes VRAM took on the last flush (0 when idle) */
