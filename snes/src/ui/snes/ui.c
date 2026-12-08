@@ -35,9 +35,12 @@
 ---------------------------------------------------------------------------------*/
 #include <string.h>
 
-#include "../../game/cards.h"
-#include "../../game/deck.h"
-#include "../../game/game.h"
+/* Every project header is named from the project root, which is the directory both builds compile
+   from: the SDK's rules (which add the root to the include path) and romdev, whose build flattens
+   the sources into one directory and so cannot follow a `../` out of it. */
+#include "src/game/cards.h"
+#include "src/game/deck.h"
+#include "src/game/game.h"
 #include "assets/art.h"
 #include "assets/wall.h"
 #include "ui.h"

@@ -3,7 +3,8 @@
 
 #include <snes.h>
 
-#include "../../game/game.h"
+/* Named from the project root: see the note in ui.c. */
+#include "src/game/game.h"
 
 #define SCREEN_TITLE 0
 #define SCREEN_ROOM 1
