@@ -405,6 +405,23 @@ static void check_conservation(const char *name, const uint8_t *dealt, uint8_t d
                 in_play == (uint8_t)(dealt_count - (uint8_t)(completions * CARDS_TO_COMPLETE_ROOM)));
 }
 
+/** The engagement list is the engine's whole record of what a room has engaged, so the slots past
+ *  its length are cleared, not left holding the previous room's cards. The screens draw the list,
+ *  the luna manifests read it by offset, and a slot that is neither counted nor cleared is a third
+ *  answer. */
+static void check_canonical_list(const char *name, const game_state_t *game) {
+    char label[MAX_NAME + 48];
+    int canonical = 1;
+    uint8_t index;
+    for (index = game->engaged_count; index < CARDS_TO_COMPLETE_ROOM; index++) {
+        if (game->engaged[index] != CARD_NONE) {
+            canonical = 0;
+        }
+    }
+    snprintf(label, sizeof(label), "%s clears the engagement list it is not using", name);
+    test_report(label, __LINE__, canonical);
+}
+
 /** How many copies of a card a scenario's room holds: a deck may deal the same card twice, so
  *  "is it in the room" is not a question with one answer. */
 static uint8_t count_in_room(const game_state_t *game, uint8_t card) {
@@ -592,6 +609,7 @@ static void run(const char *path) {
             uint8_t length_of_deck = 0;
             deck_seen = 1;
             dealt_count = 0;
+            completions = 0;
             if (!word_equals(1, "none")) {
                 for (index = 1; index < count; index++) {
                     uint8_t card;
@@ -608,6 +626,7 @@ static void run(const char *path) {
             completions = 0;
             create_game_with_deck(&game, deck, length_of_deck);
             check_conservation(name, dealt, dealt_count, completions, &game);
+            check_canonical_list(name, &game);
             continue;
         }
         if (word_equals(0, "end")) {

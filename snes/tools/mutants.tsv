@@ -1,0 +1,204 @@
+# A catalogue of wrong rules, and the proof the tests can see them.
+#
+# One mutant per line, four fields separated by tabs: its name, the text the rules say, the text the
+# wrong rule says, and the file - paths relative to snes/. A `\n` in the second and third fields
+# stands for a line break, so a rule that spans two lines can be stated as one mutant. The
+# replacement is literal text, not a pattern: what is written is what goes into the file.
+#
+# tools/mutate.sh applies each mutant to a copy of the tree, one at a time, and runs it through the
+# same `make -C test test` gate the rules are tested by. A mutant that passes that gate is a rule the
+# tests cannot see, so the list is the contract: the tests are trusted to cover exactly what is here.
+#
+# Each entry is a RULE stated wrongly, not a source line perturbed: read the list as a checklist of
+# everything the rules commit to. Stryker has no 65816 mutant generator, so the C port gets no
+# mutation gate for free, and this is the substitute.
+#
+# The first port (snes-original/) shipped a list of these. Every entry below is its same wrong rule
+# re-expressed against this engine, whose files and vocabulary differ: one module (no dungeon.c, no
+# player.c, no REASON_* ids), a 44 card deck, a card packed as (suit << 6) | (rank - 2), an engagement
+# list, and completion as an action of its own. Where a donor entry has no counterpart, the foot of
+# this file says why.
+is_removed uses > for the face rank	    return is_red && card_rank(card) >= FACE_RANK;	    return is_red && card_rank(card) > FACE_RANK;	src/game/cards.c
+is_removed counts the rank below the jack	    return is_red && card_rank(card) >= FACE_RANK;	    return is_red && card_rank(card) >= FACE_RANK - 1u;	src/game/cards.c
+is_removed removes every red card	    return is_red && card_rank(card) >= FACE_RANK;	    return is_red;	src/game/cards.c
+is_removed removes every face card	    return is_red && card_rank(card) >= FACE_RANK;	    return card_rank(card) >= FACE_RANK;	src/game/cards.c
+is_removed calls spades red	    int is_red = (s == SUIT_HEARTS || s == SUIT_DIAMONDS);	    int is_red = (s == SUIT_SPADES || s == SUIT_DIAMONDS);	src/game/cards.c
+is_removed calls the black suits red	    int is_red = (s == SUIT_HEARTS || s == SUIT_DIAMONDS);	    int is_red = (s == SUIT_SPADES || s == SUIT_CLUBS);	src/game/cards.c
+the same card ignores its suit	    return left == right;	    return card_rank(left) == card_rank(right);	src/game/cards.c
+the same card ignores its rank	    return left == right;	    return card_suit(left) == card_suit(right);	src/game/cards.c
+is_potion calls diamonds potions	    return card_suit(card) == SUIT_HEARTS;	    return card_suit(card) == SUIT_DIAMONDS;	src/game/cards.c
+is_weapon calls hearts weapons	    return card_suit(card) == SUIT_DIAMONDS;	    return card_suit(card) == SUIT_HEARTS;	src/game/cards.c
+is_monster counts hearts as monsters	    return s == SUIT_SPADES || s == SUIT_CLUBS;	    return s == SUIT_HEARTS || s == SUIT_CLUBS;	src/game/cards.c
+is_monster counts diamonds as monsters	    return s == SUIT_SPADES || s == SUIT_CLUBS;	    return s == SUIT_DIAMONDS || s == SUIT_CLUBS;	src/game/cards.c
+is_monster ignores clubs	    return s == SUIT_SPADES || s == SUIT_CLUBS;	    return s == SUIT_SPADES;	src/game/cards.c
+is_monster ignores spades	    return s == SUIT_SPADES || s == SUIT_CLUBS;	    return s == SUIT_CLUBS;	src/game/cards.c
+card_value is one less than the rank	uint8_t card_value(uint8_t card) {\n    return card_rank(card);\n}	uint8_t card_value(uint8_t card) {\n    return (uint8_t)(card_rank(card) - 1u);\n}	src/game/cards.c
+card_value is one more than the rank	uint8_t card_value(uint8_t card) {\n    return card_rank(card);\n}	uint8_t card_value(uint8_t card) {\n    return (uint8_t)(card_rank(card) + 1u);\n}	src/game/cards.c
+the card packs its suit in five bits	    return (uint8_t)(((uint8_t)suit << 6) | (rank - 2u));	    return (uint8_t)(((uint8_t)suit << 5) | (rank - 2u));	src/game/cards.c
+the card biases its rank by one	    return (uint8_t)(((uint8_t)suit << 6) | (rank - 2u));	    return (uint8_t)(((uint8_t)suit << 6) | (rank - 1u));	src/game/cards.c
+the suit is read from five bits up	    return (suit_t)(card >> 6);	    return (suit_t)(card >> 5);	src/game/cards.c
+the rank is read from three bits	    return (uint8_t)((card & 0x0Fu) + 2u);	    return (uint8_t)((card & 0x07u) + 2u);	src/game/cards.c
+the rank is biased by one going out	    return (uint8_t)((card & 0x0Fu) + 2u);	    return (uint8_t)((card & 0x0Fu) + 1u);	src/game/cards.c
+MIN_RANK is 3	#define MIN_RANK 2	#define MIN_RANK 3	src/game/cards.h
+MAX_RANK is 13	#define MAX_RANK 14	#define MAX_RANK 13	src/game/cards.h
+FACE_RANK is 12	#define FACE_RANK 11	#define FACE_RANK 12	src/game/cards.h
+FACE_RANK is 10	#define FACE_RANK 11	#define FACE_RANK 10	src/game/cards.h
+the deck is one card too long	#define DECK_SIZE 44	#define DECK_SIZE 45	src/game/cards.h
+the deck is one card too short	#define DECK_SIZE 44	#define DECK_SIZE 43	src/game/cards.h
+the empty card is a card of the deck	#define CARD_NONE 0xFFu	#define CARD_NONE 0xCCu	src/game/cards.h
+hearts and diamonds are the same suit	SUIT_HEARTS = 0, SUIT_DIAMONDS = 1,	SUIT_HEARTS = 1, SUIT_DIAMONDS = 0,	src/game/cards.h
+spades and clubs are the same suit	SUIT_SPADES = 2, SUIT_CLUBS = 3	SUIT_SPADES = 3, SUIT_CLUBS = 2	src/game/cards.h
+the register taps are one bit low	    x ^= x << 13;	    x ^= x << 12;	src/game/rng.c
+the register spends two steps on its first tap	    x ^= x << 13;	    x ^= x << 13; x ^= x << 13;	src/game/rng.c
+the register shifts its middle tap the wrong way	    x ^= x >> 17;	    x ^= x << 17;	src/game/rng.c
+the register drops its middle tap	    x ^= x >> 17;	    x ^= x >> 16;	src/game/rng.c
+the register taps are one bit low at the top	    x ^= x << 5;	    x ^= x << 4;	src/game/rng.c
+the register taps are one bit high at the top	    x ^= x << 5;	    x ^= x << 6;	src/game/rng.c
+the register drops its last tap	    x ^= x << 5;	    x ^= x << 6; x ^= x << 5;	src/game/rng.c
+the register feeds back its own state	    x ^= x << 5;	    x = *state;	src/game/rng.c
+the shuffle never swaps anything	        uint8_t j = (uint8_t)(rng_next(rng) % i); /* 0 <= j < i */	        uint8_t j = i;	src/game/deck.c
+the shuffle can never pick the card itself	        uint8_t j = (uint8_t)(rng_next(rng) % i); /* 0 <= j < i */	        uint8_t j = (uint8_t)(rng_next(rng) % (i - 1u));	src/game/deck.c
+the shuffle never moves the bottom card	    for (i = length; i > 1; i--)	    for (i = length - 1u; i > 1; i--)	src/game/deck.c
+the shuffle never moves the top card	    for (i = length; i > 1; i--)	    for (i = length; i > 2; i--)	src/game/deck.c
+the shuffle drops the card it swapped in	        deck[i - 1] = deck[j];	        deck[i - 1] = deck[i - 1];	src/game/deck.c
+the shuffle drops the card it lifted	        deck[j] = swap;	        deck[j] = deck[j];	src/game/deck.c
+the deck draws from its bottom	        out[i] = deck[i];	        out[i] = deck[count - 1u - i];	src/game/deck.c
+the deck draws one card late	        out[i] = deck[i];	        out[i] = deck[i + 1u];	src/game/deck.c
+the deck draws one card too few	void draw_cards(const uint8_t *deck, uint8_t count, uint8_t *out) {\n    uint8_t i;\n    for (i = 0; i < count; i++) {	void draw_cards(const uint8_t *deck, uint8_t count, uint8_t *out) {\n    uint8_t i;\n    for (i = 0; i + 1 < count; i++) {	src/game/deck.c
+the refill lands on top of the deck	        deck[*length + i] = cards[i];	        deck[i] = cards[i];	src/game/deck.c
+the refill puts the room in backwards	        deck[*length + i] = cards[i];	        deck[*length + i] = cards[count - 1u - i];	src/game/deck.c
+the refill writes past the deck it was given	        deck[*length + i] = cards[i];	        deck[*length + count + i] = cards[i];	src/game/deck.c
+the refill forgets to grow the deck	    *length = (uint8_t)(*length + count);	    *length = *length;	src/game/deck.c
+the refill grows the deck by one card too many	    *length = (uint8_t)(*length + count);	    *length = (uint8_t)(*length + count + 1u);	src/game/deck.c
+monster_sum counts potions too	        if (is_monster(deck[i])) {	        if (is_monster(deck[i]) || is_potion(deck[i])) {	src/game/deck.c
+monster_sum counts weapons too	        if (is_monster(deck[i])) {	        if (is_monster(deck[i]) || is_weapon(deck[i])) {	src/game/deck.c
+monster_sum counts everything that is not a potion	        if (is_monster(deck[i])) {	        if (!is_potion(deck[i])) {	src/game/deck.c
+monster_sum adds one to every rank	            sum += (int16_t)card_value(deck[i]);	            sum += (int16_t)card_value(deck[i]) + 1;	src/game/deck.c
+monster_sum counts every card once, whatever it is	            sum += (int16_t)card_value(deck[i]);	            sum += 1;	src/game/deck.c
+monster_sum stops one card short	int16_t monster_sum(const uint8_t *deck, uint8_t length) {\n    int16_t sum = 0;\n    uint8_t i;\n    for (i = 0; i < length; i++) {	int16_t monster_sum(const uint8_t *deck, uint8_t length) {\n    int16_t sum = 0;\n    uint8_t i;\n    for (i = 0; i + 1 < length; i++) {	src/game/deck.c
+the full deck stops before the ace	        for (r = MIN_RANK; r <= MAX_RANK; r++) {	        for (r = MIN_RANK; r < MAX_RANK; r++) {	src/game/deck.c
+the full deck skips the 2	        for (r = MIN_RANK; r <= MAX_RANK; r++) {	        for (r = MIN_RANK + 1u; r <= MAX_RANK; r++) {	src/game/deck.c
+the full deck reverses its suits	    for (s = 0; s <= SUIT_CLUBS; s++) {	    for (s = SUIT_CLUBS; s > 0; s--) {	src/game/deck.c
+the full deck starts at diamonds	    for (s = 0; s <= SUIT_CLUBS; s++) {	    for (s = 1; s <= SUIT_CLUBS; s++) {	src/game/deck.c
+the full deck skips a slot	            out[n++] = card_make((suit_t)s, r);	            out[n] = card_make((suit_t)s, r);	src/game/deck.c
+the full deck writes one card twice	            out[n++] = card_make((suit_t)s, r);	            out[n++] = card_make((suit_t)s, r), out[n++] = card_make((suit_t)s, r);	src/game/deck.c
+the full deck keeps the cards it removes	            if (is_removed(card_make((suit_t)s, r))) {	            if (is_removed(card_make((suit_t)s, r)) && 0) {	src/game/deck.c
+the full deck removes every card	            if (is_removed(card_make((suit_t)s, r))) {	            if (1) {	src/game/deck.c
+the register is left at zero when the seed is zero	    if (rng == 0) {\n        rng = 1;\n    }	    if (rng == 0) {\n        rng = 0;\n    }	src/game/game.c
+create_game does not shuffle the deck	    shuffle_deck(g->deck, DECK_SIZE, &rng);	    /* the deck is dealt in the order it was built */	src/game/game.c
+create_game deals a deck it never built	    build_deck(g->deck);\n    shuffle_deck(g->deck, DECK_SIZE, &rng);	    shuffle_deck(g->deck, DECK_SIZE, &rng);	src/game/game.c
+create_game deals a room and leaves the deck empty	    start_room(g, g->deck, DECK_SIZE);	    start_room(g, g->deck, ROOM_SIZE);	src/game/game.c
+the deck the game is dealt from is copied one card short	    for (i = 0; i < length; i++) {\n        g->deck[i] = deck[i];\n    }	    for (i = 0; i + 1 < length; i++) {\n        g->deck[i] = deck[i];\n    }	src/game/game.c
+a game starts one hit point down	    g->player.health = MAX_HEALTH;	    g->player.health = (uint8_t)(MAX_HEALTH - 1u);	src/game/game.c
+the player starts armed	    g->player.weapon_card = CARD_NONE;	    g->player.weapon_card = card_make(SUIT_DIAMONDS, MIN_RANK);	src/game/game.c
+the slots of a short deal hold a card	        g->room[i] = 0; /* card 0 is a real card: the 2 of hearts */	        g->room[i] = CARD_NONE;	src/game/game.c	2
+the room is one card longer than the cards dealt into it	    g->room_length = dealt;	    g->room_length = (uint8_t)(dealt + 1u);	src/game/game.c	2
+the deck is not compacted after the room is dealt	        g->deck[i - dealt] = deck[i];	        g->deck[i] = deck[i];	src/game/game.c
+the deck is one card longer than the cards left in it	    g->deck_length = length > dealt ? (uint8_t)(length - dealt) : 0;	    g->deck_length = (uint8_t)(length - dealt + 1u);	src/game/game.c
+a new game already owes a room it must complete	    g->must_complete_room = 0;\n    g->potion_used_this_room = 0;\n    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {	    g->must_complete_room = 1;\n    g->potion_used_this_room = 0;\n    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {	src/game/game.c
+a game starts with its first potion drunk	    g->must_complete_room = 0;\n    g->potion_used_this_room = 0;\n    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {	    g->must_complete_room = 0;\n    g->potion_used_this_room = 1;\n    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {	src/game/game.c
+the engagement list of a new room is not cleared	    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {\n        g->engaged[i] = CARD_NONE;\n    }\n    g->engaged_count = 0;\n    update_state(g);	    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {\n        g->engaged[i] = g->engaged[i];\n    }\n    g->engaged_count = 0;\n    update_state(g);	src/game/game.c
+a new room starts with a card engaged	    g->engaged_count = 0;\n    update_state(g);	    g->engaged_count = 1;\n    update_state(g);	src/game/game.c
+the game is lost at one hit point	    if (p->health == 0) {	    if (p->health <= 1) {	src/game/game.c
+a player at zero hit points has not lost	        return GAME_LOST;	        return GAME_IN_PROGRESS;	src/game/game.c
+three cards engaged win the game whatever the deck holds	    if (engaged == CARDS_TO_COMPLETE_ROOM && left < CARDS_TO_COMPLETE_ROOM) {	    if (engaged == CARDS_TO_COMPLETE_ROOM) {	src/game/game.c
+the game is won a card before the deck runs out	    if (engaged == CARDS_TO_COMPLETE_ROOM && left < CARDS_TO_COMPLETE_ROOM) {	    if (engaged == CARDS_TO_COMPLETE_ROOM && left <= CARDS_TO_COMPLETE_ROOM) {	src/game/game.c
+the game is won as soon as the deck cannot deal	    if (engaged == CARDS_TO_COMPLETE_ROOM && left < CARDS_TO_COMPLETE_ROOM) {	    if (left < CARDS_TO_COMPLETE_ROOM) {	src/game/game.c
+a game being played is a won game	    return GAME_IN_PROGRESS;\n}	    return GAME_WON;\n}	src/game/game.c
+winning does not pay the hit points left	        return (int16_t)p->health;	        return 0;	src/game/game.c
+winning pays one point more than the hit points left	        return (int16_t)p->health;	        return (int16_t)(p->health + 1);	src/game/game.c
+winning does not forgive the monsters left in the deck	        return (int16_t)p->health;	        return (int16_t)((int16_t)p->health - monster_sum(g->deck, g->deck_length));	src/game/game.c
+a game being played scores nothing	    return (int16_t)(0 - monster_sum(g->deck, length));	    return 0;	src/game/game.c
+a game being played is scored for the player	    return (int16_t)(0 - monster_sum(g->deck, length));	    return (int16_t)monster_sum(g->deck, length);	src/game/game.c
+the live score counts every card of the deck	    return (int16_t)(0 - monster_sum(g->deck, length));	    return (int16_t)(0 - monster_sum(g->deck, DECK_SIZE));	src/game/game.c
+the state stores the status as a game in progress	    g->status = game_status(g);	    g->status = GAME_IN_PROGRESS;	src/game/game.c
+the state stores the score as nothing	    g->score = game_score(g);	    g->score = 0;	src/game/game.c
+a room can be avoided twice in a row	    return game_status(g) == GAME_IN_PROGRESS && !avoided && engaged == 0;	    return game_status(g) == GAME_IN_PROGRESS && engaged == 0;	src/game/game.c
+a room with a card engaged can be avoided	    return game_status(g) == GAME_IN_PROGRESS && !avoided && engaged == 0;	    return game_status(g) == GAME_IN_PROGRESS && !avoided;	src/game/game.c
+a room can be avoided up to the third card engaged	    return game_status(g) == GAME_IN_PROGRESS && !avoided && engaged == 0;	    return game_status(g) == GAME_IN_PROGRESS && !avoided && engaged < CARDS_TO_COMPLETE_ROOM;	src/game/game.c
+avoiding a room does not oblige the next one	    g->must_complete_room = 1;	    g->must_complete_room = 0;	src/game/game.c
+an avoided room goes to the bottom of the deck in reverse	        avoided[i] = g->room[i];	        avoided[i] = g->room[g->room_length - 1u - i];	src/game/game.c
+the room dealt after an avoid is dealt from the whole deck	    dealt = g->deck_length < ROOM_SIZE ? g->deck_length : ROOM_SIZE;	    dealt = g->deck_length;	src/game/game.c
+the room dealt after an avoid is dealt from one card into the deck	    draw_cards(g->deck, dealt, g->room);	    draw_cards(g->deck + 1u, dealt, g->room);	src/game/game.c
+avoiding keeps the cards it dealt to the new room	    g->deck_length = (uint8_t)(g->deck_length - dealt);	    g->deck_length = g->deck_length;	src/game/game.c
+the deck is not compacted when the new room is dealt	        g->deck[i - dealt] = g->deck[i];	        g->deck[i] = g->deck[i];	src/game/game.c
+an avoided room keeps the potion it was drunk with	    g->engaged_count = 0;\n    g->must_complete_room = 1;	    g->engaged_count = 0;\n    g->must_complete_room = 1;\n    g->potion_used_this_room = 1;	src/game/game.c
+an unarmed player uses a weapon	    if (p->weapon_card == CARD_NONE) {\n        return 0;	    if (p->weapon_card == CARD_NONE) {\n        return 1;	src/game/game.c
+a fresh weapon is usable against nothing	        return 1; /* a fresh weapon works on any monster */	        return 0;	src/game/game.c
+the weapon's limit is the highest monster it has fought	    return card_rank(monster) < card_rank(p->attached[attached - 1]);	    return card_rank(monster) < card_rank(p->attached[0]);	src/game/game.c
+the weapon is usable against a monster as high as one it has fought	    return card_rank(monster) < card_rank(p->attached[attached - 1]);	    return card_rank(monster) <= card_rank(p->attached[attached - 1]);	src/game/game.c
+the weapon is usable against a monster higher than one it has fought	    return card_rank(monster) < card_rank(p->attached[attached - 1]);	    return card_rank(monster) > card_rank(p->attached[attached - 1]);	src/game/game.c
+the weapon's limit ignores the monster attached last	    uint8_t attached = p->attached_count;	    uint8_t attached = p->attached_count > 0 ? (uint8_t)(p->attached_count - 1u) : 0u;	src/game/game.c
+a card outside the room can be engaged	    return game_status(g) == GAME_IN_PROGRESS && index < length &&	    return game_status(g) == GAME_IN_PROGRESS && index <= length &&	src/game/game.c
+a room lends a fourth card to engage	           engaged < CARDS_TO_COMPLETE_ROOM;	           engaged <= CARDS_TO_COMPLETE_ROOM;	src/game/game.c
+a dead player can engage a card	    return game_status(g) == GAME_IN_PROGRESS && index < length &&	    return index < length &&	src/game/game.c
+engaging a card does not count it	    g->engaged[g->engaged_count++] = card;	    g->engaged[g->engaged_count] = card;	src/game/game.c
+the engagement list holds only the last card engaged	    g->engaged[g->engaged_count++] = card;	    g->engaged[0] = card;	src/game/game.c
+the first potion of a room heals nothing	        if (!g->potion_used_this_room) {	        if (g->potion_used_this_room) {	src/game/game.c
+every potion of a room heals	        if (!g->potion_used_this_room) {	        if (1) {	src/game/game.c
+drinking a potion does not use up the room's one	        g->potion_used_this_room = 1;	        g->potion_used_this_room = 0;	src/game/game.c
+a potion heals past the cap	            p->health = healed > MAX_HEALTH ? MAX_HEALTH : (uint8_t)healed;	            p->health = (uint8_t)healed;	src/game/game.c
+a potion is worth its rank less one	            uint16_t healed = p->health + card_rank(card);	            uint16_t healed = p->health + card_rank(card) - 1u;	src/game/game.c
+the first weapon in play is the one that stays	        p->weapon_card = card; /* old weapon and its attached monsters are discarded */	        p->weapon_card = p->weapon_card == CARD_NONE ? card : p->weapon_card; /* the first weapon is the one that stays */	src/game/game.c
+a new weapon keeps the monsters attached to the old one	        p->attached_count = 0;	        p->attached_count = p->attached_count;	src/game/game.c
+the weapon is used whether the player asks for it or not	            (use_weapon && is_weapon_usable(g, card)) ? card_rank(p->weapon_card) : 0u;	            is_weapon_usable(g, card) ? card_rank(p->weapon_card) : 0u;	src/game/game.c
+a weapon is never any help	            (use_weapon && is_weapon_usable(g, card)) ? card_rank(p->weapon_card) : 0u;	            0u;	src/game/game.c
+a weapon pays the monster's own rank	            (use_weapon && is_weapon_usable(g, card)) ? card_rank(p->weapon_card) : 0u;	            (use_weapon && is_weapon_usable(g, card)) ? card_rank(card) : 0u;	src/game/game.c
+a weapon adds to the damage it takes	        int16_t damage = (int16_t)card_rank(card) - (int16_t)mitigation;	        int16_t damage = (int16_t)card_rank(card) + (int16_t)mitigation;	src/game/game.c
+a weapon stronger than the monster deals negative damage	        if (damage < 0) {	        if (0) {	src/game/game.c
+a player survives a hit that should floor them at zero	        p->health = (uint8_t)((int16_t)p->health - damage < 0 ? 0 : (int16_t)p->health - damage);	        p->health = (uint8_t)((int16_t)p->health - damage < 0 ? 1 : (int16_t)p->health - damage);	src/game/game.c
+hit points wrap around when a monster is too strong	        p->health = (uint8_t)((int16_t)p->health - damage < 0 ? 0 : (int16_t)p->health - damage);	        p->health = (uint8_t)((int16_t)p->health - damage);	src/game/game.c
+a worn out weapon collects the monster it cannot be used against	        if (use_weapon && is_weapon_usable(g, card) && p->attached_count < MAX_ATTACHED) {	        if (use_weapon && p->attached_count < MAX_ATTACHED) {	src/game/game.c
+a weapon collects a monster the player did not fight with it	        if (use_weapon && is_weapon_usable(g, card) && p->attached_count < MAX_ATTACHED) {	        if (is_weapon_usable(g, card) && p->attached_count < MAX_ATTACHED) {	src/game/game.c
+every monster is attached to the same slot of the weapon	            p->attached[p->attached_count++] = card;	            p->attached[0] = card;	src/game/game.c
+a weapon gives up one monster short of its cap	 && p->attached_count < MAX_ATTACHED) {	 && p->attached_count < MAX_ATTACHED - 1u) {	src/game/game.c
+engaging a card shifts the whole room down	    for (i = index; i + 1 < g->room_length; i++) {	    for (i = 0; i + 1 < g->room_length; i++) {	src/game/game.c
+the room is filled with copies of the card being engaged	        g->room[i] = g->room[i + 1];	        g->room[i] = g->room[index];	src/game/game.c
+the room does not shrink when a card is engaged	    g->room_length--;	    g->room_length = g->room_length;	src/game/game.c
+the room shrinks by two when a card is engaged	    g->room_length--;	    g->room_length -= 2u;	src/game/game.c
+engaging a card leaves the status and score it stored	    g->room_length--;\n    update_state(g);	    g->room_length--;\n    g->status = g->status;	src/game/game.c
+a room can be completed with two cards engaged	    return game_status(g) == GAME_IN_PROGRESS && engaged == CARDS_TO_COMPLETE_ROOM &&	    return game_status(g) == GAME_IN_PROGRESS && engaged >= 2u &&	src/game/game.c
+a room can be completed a card before the deck can deal	           left >= CARDS_TO_COMPLETE_ROOM;	           left > CARDS_TO_COMPLETE_ROOM;	src/game/game.c
+a finished game can complete its room	    return game_status(g) == GAME_IN_PROGRESS && engaged == CARDS_TO_COMPLETE_ROOM &&	    return engaged == CARDS_TO_COMPLETE_ROOM &&	src/game/game.c
+a completed room keeps one of the cards that engaged	    kept = g->room[0];	    kept = g->engaged[0];	src/game/game.c
+the cards dealt to the new room are dealt in reverse	        g->room[i] = drawn[i];	        g->room[i] = drawn[CARDS_TO_COMPLETE_ROOM - 1u - i];	src/game/game.c
+a completed room discards the card it keeps	    g->room[CARDS_TO_COMPLETE_ROOM] = kept;	    g->room[CARDS_TO_COMPLETE_ROOM] = drawn[0];	src/game/game.c
+a completed room deals the card it keeps first	    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {\n        g->room[i] = drawn[i];\n    }\n    g->room[CARDS_TO_COMPLETE_ROOM] = kept;	    for (i = 0; i < CARDS_TO_COMPLETE_ROOM; i++) {\n        g->room[i] = (i == 0) ? kept : drawn[i - 1u];\n    }\n    g->room[CARDS_TO_COMPLETE_ROOM] = kept;	src/game/game.c
+a completed room leaves the card it keeps out of the new room	    g->room_length = ROOM_SIZE;	    g->room_length = CARDS_TO_COMPLETE_ROOM;	src/game/game.c
+a completed room leaves the cards it dealt in the deck	    g->deck_length = (uint8_t)(g->deck_length - CARDS_TO_COMPLETE_ROOM);	    g->deck_length = g->deck_length;	src/game/game.c
+a completed room grows the deck by the cards it deals	    g->deck_length = (uint8_t)(g->deck_length - CARDS_TO_COMPLETE_ROOM);	    g->deck_length = (uint8_t)(g->deck_length + CARDS_TO_COMPLETE_ROOM);	src/game/game.c
+the deck is not compacted when a room is completed	        g->deck[i - CARDS_TO_COMPLETE_ROOM] = g->deck[i];	        g->deck[i] = g->deck[i];	src/game/game.c
+a completed room compacts the deck one card short	    for (i = CARDS_TO_COMPLETE_ROOM; i < g->deck_length; i++) {	    for (i = CARDS_TO_COMPLETE_ROOM + 1u; i < g->deck_length; i++) {	src/game/game.c
+a completed room leaves the player owing one	    g->engaged_count = 0;\n    g->must_complete_room = 0;	    g->engaged_count = 0;\n    g->must_complete_room = 1;	src/game/game.c
+a room starts with its potion drunk	    g->must_complete_room = 0;\n    g->potion_used_this_room = 0;	    g->must_complete_room = 0;\n    g->potion_used_this_room = 1;	src/game/game.c	2
+a completed room leaves cards on the engagement list	    g->engaged_count = 0;\n    g->must_complete_room = 0;	    g->engaged_count = 1;\n    g->must_complete_room = 0;	src/game/game.c
+MAX_HEALTH is 21	#define MAX_HEALTH 20	#define MAX_HEALTH 21	src/game/game.h
+MAX_HEALTH is 19	#define MAX_HEALTH 20	#define MAX_HEALTH 19	src/game/game.h
+a room is completed with two cards engaged	#define CARDS_TO_COMPLETE_ROOM (ROOM_SIZE - 1)	#define CARDS_TO_COMPLETE_ROOM (ROOM_SIZE - 2)	src/game/game.h
+a weapon collects one monster fewer than it can	#define MAX_ATTACHED 13	#define MAX_ATTACHED 12	src/game/game.h
+a weapon collects only two monsters	#define MAX_ATTACHED 13	#define MAX_ATTACHED 2	src/game/game.h
+# Four of the donor's mutants have no counterpart here, and the reason is a property of these rules
+# worth writing down: a mutant only tests a rule if a state exists for the wrong rule to show in.
+#
+#   a dead player can avoid a room (drop the status term from can_avoid)
+#       Hit points only fall by engaging a card, and engaging a card puts it on the engagement list.
+#       can_avoid asks for a list of zero. So every game with no hit points has a card engaged, the
+#       status term of can_avoid is implied by the engagement term, and no test can tell them apart.
+#       The term stays: the screen asks the predicate, and "a finished game has no moves" is a rule.
+#
+#   a room can be completed when the deck cannot deal (left > 0 for left >= CARDS_TO_COMPLETE_ROOM)
+#       Three cards engaged and one or two cards left in the deck is a won game, and the status term
+#       of can_complete_room refuses it. The deck term is therefore only ever asked about a deck of
+#       three or more, where both bounds answer the same. The pair is redundant by construction, and
+#       that is the win condition doing the work - which is itself a mutant that dies.
+#
+#   the room dealt after an avoid keeps the old room's engagements (clear the list at the avoid site)
+#       The list's slots are cleared wherever its count is set to zero: at the start of a game and on
+#       a completion, and both of those mutants die. Avoiding requires the count to be zero already,
+#       so the slots are clear before the avoid, and clearing them again cannot be observed.
+#
+# A fourth is an equivalent mutant rather than an unkillable one. xorshift32 has 64 tap triples that
+# are full-period bijections, and the register's rule is that the taps are one of those, not which.
+# The suite proves the property the shuffle needs - a non-zero state answers 65 535 draws with no zero
+# and no repeated value - so a mutant that moves a tap to another good triple passes and does not
+# belong on this list. Every tap triple that breaks the period is here, and dies.

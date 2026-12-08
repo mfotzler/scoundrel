@@ -73,6 +73,19 @@ static uint8_t cards_in_play(const game_state_t *game) {
     return (uint8_t)(game->deck_length + game->room_length + game->engaged_count);
 }
 
+/** The engagement list is the whole record of what a room has engaged, so the slots past its length
+ *  are cleared: the screens draw the list and the luna manifests read it by offset, and a slot that
+ *  is neither counted nor cleared is a third answer. */
+static int list_is_canonical(const game_state_t *game) {
+    uint8_t index;
+    for (index = game->engaged_count; index < CARDS_TO_COMPLETE_ROOM; index++) {
+        if (game->engaged[index] != CARD_NONE) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* ------------------------------------------------------------------ cards and the deck */
 
 static void test_the_deck_is_the_reduced_deck_in_build_order(void) {
@@ -906,6 +919,89 @@ static void test_hit_points_are_floored_at_zero_and_that_ends_the_game(void) {
     CHECK_EQ((long)game_status(&game), (long)GAME_LOST);
 }
 
+static void test_a_player_on_one_hit_point_is_still_playing(void) {
+    /* The floor is zero, not one: a player with a single hit point left is in the game, with the
+       room in front of them, and dies on the monster that takes it. Dying on the third card of a
+       room is the interesting case - the room is ready to complete, the deck can deal the next one,
+       and none of that is available to a dead player. */
+    uint8_t cards[8];
+    cards[0] = CARD(SPADES, 14);
+    cards[1] = CARD(SPADES, 5);
+    cards[2] = CARD(SPADES, 2);
+    cards[3] = CARD(HEARTS, 3);
+    spades_run(cards + 4, 4);
+    game_state_t game = game_from(cards, 8);
+
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_EQ(game.player.health, 6u);
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_EQ(game.player.health, 1u);
+    CHECK_EQ((long)game_status(&game), (long)GAME_IN_PROGRESS);
+    CHECK_EQ((long)game.score, (long)game_score(&game));
+
+    /* One hit point is a turn to spend: the room is still there and the potion in it still works. */
+    CHECK_CAN(can_engage_card(&game, 0));
+    CHECK_EQ(game.engaged_count, 2u);
+    CHECK_REFUSED(complete_room(&game));
+    CHECK_EQ(can_complete_room(&game), 0);
+
+    /* The third card is a monster: hit points floor at zero, and a dead player standing in a room
+       that is ready to complete has lost, and has no completion to take. */
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_EQ(game.player.health, 0u);
+    CHECK_EQ(game.engaged_count, CARDS_TO_COMPLETE_ROOM);
+    CHECK(game.deck_length >= CARDS_TO_COMPLETE_ROOM);
+    CHECK_EQ((long)game_status(&game), (long)GAME_LOST);
+    CHECK_EQ((long)game.score, (long)game_score(&game));
+    CHECK_CANNOT(can_complete_room(&game));
+    CHECK_REFUSED(complete_room(&game));
+    CHECK_CANNOT(can_avoid(&game));
+    CHECK_REFUSED(avoid_room(&game));
+    CHECK_EQ(list_is_canonical(&game), 1);
+}
+
+static void test_the_engagement_list_is_never_left_holding_the_last_room(void) {
+    /* The list is the engine's whole record of what a room has engaged. Its slots past the length are
+       cleared, by the room that starts, the room that is avoided and the room that is completed: the
+       screens draw the list, and the luna manifests read it by offset, so a slot that is neither
+       counted nor cleared is a third answer. */
+    uint8_t cards[20];
+    cards[0] = CARD(HEARTS, 2);
+    cards[1] = CARD(DIAMONDS, 4);
+    cards[2] = CARD(SPADES, 2);
+    cards[3] = CARD(SPADES, 3);
+    spades_run(cards + 4, 10);
+    cards[14] = CARD(CLUBS, 2);
+    cards[15] = CARD(CLUBS, 3);
+    cards[16] = CARD(CLUBS, 4);
+    cards[17] = CARD(HEARTS, 5);
+    cards[18] = CARD(HEARTS, 6);
+    cards[19] = CARD(HEARTS, 7);
+    game_state_t game = game_from(cards, 20);
+
+    CHECK_EQ(list_is_canonical(&game), 1);
+
+    /* A room engaged part way: the slots past its length are clear. */
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_EQ(list_is_canonical(&game), 1);
+    CHECK_CARD(game.engaged[0], CARD(HEARTS, 2));
+
+    /* A room completed: the three cards that engaged are out of the game, and so is the record. */
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_ACCEPTED(complete_room(&game));
+    CHECK_EQ(game.engaged_count, 0u);
+    CHECK_EQ(list_is_canonical(&game), 1);
+
+    /* And again: the list is cleared by every way out of a room, not by the one the player took. */
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_ACCEPTED(engage_card(&game, 0, 0));
+    CHECK_EQ(list_is_canonical(&game), 1);
+    CHECK_ACCEPTED(complete_room(&game));
+    CHECK_EQ(list_is_canonical(&game), 1);
+}
+
 static void test_a_weapon_collects_every_rank_once_and_the_cap_never_bites(void) {
     /* A weapon's attached ranks are strictly decreasing, so the most it can ever collect is the 13
        ranks 14 down to 2. The engine caps the list at MAX_ATTACHED, and a cap that dropped an attach
@@ -1098,6 +1194,7 @@ static void test_the_state_always_carries_the_derived_status_and_score(void) {
     for (steps = 0; steps < 200; steps++) {
         CHECK_EQ((long)game.status, (long)game_status(&game));
         CHECK_EQ((long)game.score, (long)game_score(&game));
+        CHECK(list_is_canonical(&game));
         if (game_status(&game) != GAME_IN_PROGRESS) {
             break;
         }
@@ -1125,6 +1222,7 @@ static void test_the_predicates_answer_what_the_actions_do(void) {
         if (game_status(&game) != GAME_IN_PROGRESS) {
             break;
         }
+        CHECK(list_is_canonical(&game));
         game_state_t copy = game;
         CHECK_EQ(can_avoid(&game), avoid_room(&copy) == 0);
         copy = game;
@@ -1174,6 +1272,7 @@ int main(void) {
     test_engaging_a_card_moves_it_into_the_engagement_list();
     test_a_room_only_has_three_cards_to_engage();
     test_completing_a_room_keeps_its_last_card_last();
+    test_the_engagement_list_is_never_left_holding_the_last_room();
     test_the_room_after_a_completed_room_starts_clean();
 
     test_a_monster_costs_its_rank();
@@ -1188,6 +1287,7 @@ int main(void) {
     test_a_potion_heals_to_the_cap_and_no_further();
     test_equipping_a_weapon_discards_the_old_one();
     test_hit_points_are_floored_at_zero_and_that_ends_the_game();
+    test_a_player_on_one_hit_point_is_still_playing();
     test_a_weapon_collects_every_rank_once_and_the_cap_never_bites();
 
     test_create_game_deals_the_first_room();

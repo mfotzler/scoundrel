@@ -10,6 +10,8 @@
 #   ./snes/tools/snes.sh rom         # build scoundrel.sfc
 #   ./snes/tools/snes.sh luna [args] # play the ROM on luna: build it, convert
 #                                    # the symbols, `luna test snes/tests`
+#   ./snes/tools/snes.sh mutation    # every wrong rule in tools/mutants.tsv,
+#                                    # through the host tests (~90s)
 #   ./snes/tools/snes.sh clean       # remove build artifacts
 set -euo pipefail
 
@@ -48,7 +50,7 @@ in_container() {
 }
 
 usage() {
-    sed -n '2,13p' "${BASH_SOURCE[0]}"
+    sed -n '2,15p' "${BASH_SOURCE[0]}"
     exit 1
 }
 
@@ -78,6 +80,12 @@ luna)
     in_container src make
     python3 "$SNES/tools/sym2luna.py" "$SNES/scoundrel.symfull" "$SNES/scoundrel.luna.sym"
     "$LUNA" test "$SNES/tests" "${@:2}"
+    ;;
+mutation)
+    # Not a container command: the gate compiles the host tests, with the host compiler and node.
+    # The container is the ROM's toolchain; this gate is about the rules.
+    # MUTATE_GATE=rules-test ./snes/tools/snes.sh mutation runs one layer of the tests.
+    node "$SNES/tools/mutate.mjs" "${@:2}"
     ;;
 clean)
     in_container src make clean
