@@ -1,0 +1,9 @@
+# Host-side build toolchain for the SNES port (make + gcc for unit tests and
+# for driving the PVSnesLib Makefiles, python3 for the art generator). Keeps
+# SteamOS clean — everything lives in this image.
+#
+#   podman build -t scoundrel-toolchain snes/tools
+#
+FROM docker.io/library/archlinux
+
+RUN pacman -Sy --noconfirm make gcc python && rm -rf /var/cache/pacman

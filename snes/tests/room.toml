@@ -1,0 +1,42 @@
+# Three cards engaged completes a room, and a checkpoint on the engine's own
+# routine measures it from the inside: `at_symbol` fires when execution reaches
+# `engage_card`, READ JUST BEFORE ITS FIRST INSTRUCTION, and `hit` counts which
+# arrival. So the third arrival is the state before the third card goes away:
+# two cards still in the room, nothing dealt yet.
+#
+# Which cards those are depends on the shuffle, so the values a shuffle can
+# change are thresholds and the ones the rules fix are exact.
+
+rom = "../scoundrel.sfc"
+sym = "../scoundrel.luna.sym"
+force_mapper = "lorom"
+frames = 140
+input = "30:0x1000,34:0,60:0x0080,64:0,72:0x0080,76:0,84:0x0080,88:0"
+#       START, then A on the card under the cursor, three times
+
+[[checkpoint]]
+at_symbol = "engage_card"
+hit = 3
+
+[checkpoint.values]
+"ui_game+20" = 2       # room_length: 4 dealt, 2 engaged so far
+"ui_game+65" = 40      # deck_length: nothing dealt yet
+"ui_game+66" = 0       # GAME_IN_PROGRESS - the third arrival means we are alive
+
+[checkpoint.delta]
+"ui_game+20" = { dir = "changed", width = 1 }   # width 1: room_length is one byte
+
+[asserts]
+wdm_empty = true
+
+[asserts.values]
+# The third engage completes the room: the engine keeps its last card and deals
+# three more, unless that card killed the player - then nothing is dealt.
+"ui_game+65" = { ge = 37, le = 40 }     # deck_length
+"ui_game+20" = { ge = 1, le = 4 }       # room_length
+
+[asserts.oam]
+visible = { ge = 64, le = 65 }          # cards, plus the cursor on the room screen
+
+[asserts.dma]
+unsafe_writes = 0

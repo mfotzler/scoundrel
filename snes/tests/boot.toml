@@ -1,0 +1,60 @@
+# The game boots and sits on the title screen.
+#
+# Run with: ./snes/tools/snes.sh luna   (or luna test snes/tests)
+#
+# The frame hash is the picture: it is the cheapest visual regression a CI has,
+# and `luna test --update` rewrites it when a change to the art or the compiler
+# means the pixels legitimately moved.
+
+rom = "../scoundrel.sfc"
+sym = "../scoundrel.luna.sym"
+force_mapper = "lorom"
+frames = 60
+
+[asserts]
+wdm_empty = true    # SNES_ASSERT (WDM $00) never fired
+fbhash = "814fec5dd107454d"
+
+[asserts.values]
+# The engine is a static: the boot leaves it zeroed, and no room exists until
+# START is pressed. A non-zero health here means bring-up started a game early.
+"ui_game+0" = 0     # player health
+"ui_game+65" = 0    # deck length
+"ui_screen" = 0     # SCREEN_TITLE
+
+[asserts.ppu]
+inidisp = 0x0F      # screen on, full brightness
+bgmode = 1          # mode 1: the text console is BG0 and nothing else
+
+[asserts.oam]
+visible = { ge = 1 }        # the title shows its showcase cards
+
+[asserts.footprint]
+vram = { nonzero_min = 5000 }   # the card art and the wall reached VRAM at boot
+
+# The dungeon wall shares the text layer's tile block with the font, and its
+# uploads go through DMAs whose destination unit is a VRAM *word*, which the chip
+# lands doubled: the font is really at $08000 and the wall's tiles land at $09000
+# - the font's tile 128 up, i.e. the glyphs the console can never print
+# (ART_BG_TILE_BASE). These are the memory contents that fact was measured
+# against, so the wall's tile layout, its eight-bit tile numbers and its palette
+# are pinned here, byte for byte.
+[asserts.blocks]
+# A torch tile, the whole 32 B of it, at the byte its own tile number says it
+# lives at: proof that a map cell's tile number addresses the .pic at byte N*32
+# (the plain background grid) and that the upload landed at the address art.h
+# publishes, not one tile off. The two torches are the same art at two heights.
+"wall torch, high" = { space = "vram", offset = "09480", hex = "d738bd7f18ff00ff837f807fc17fe77fd7ffbcff7eff7effb0f7808080c180e7" }    # tile 164
+"wall torch, low" = { space = "vram", offset = "094a0", hex = "ff00d77fbd7f18ff00ff837f807fc37fffff90ffbcff7eff7effb0f7808080c3" }     # tile 165
+# ... and the font survived being painted over: its first glyph is a space, a
+# blank tile, at the block's start - clear of the wall, which starts at $09000.
+"font space glyph" = { space = "vram", offset = "08000", hex = "0000000000000000000000000000000000000000000000000000000000000000" }
+# The wall's 16 colors are BG palette 0, i.e. the palette the text prints in
+# (consoleInitDefaultText(0)): index 0 is what a text space is drawn in, dark
+# enough to read as the mortar between the bricks, and index 1 is the ink, which
+# the SDK's own boot palette already had at $7FFF. The rest are stone tones, and
+# the last two are the flame and its core - the only colors no text ever uses.
+"wall palette" = { space = "cgram", offset = "0000", hex = "420cff7fa51829298c35ef41524eb55a1867e910d12d763ed94a3c573d09bf33" }        # 16 colors
+
+[asserts.dma]
+unsafe_writes = 0   # no DMA->VRAM byte was written while the display was drawn

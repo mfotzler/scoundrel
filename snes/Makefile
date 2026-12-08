@@ -1,86 +1,72 @@
-# Scoundrel SNES port. Two builds, one rules module:
-#
-#   make            host build: logic unit tests, plus the shared scenarios in fixtures/cases.txt
-#   make test       same as the default
-#   make mutation   prove the tests fail when a rule is wrong (tools/mutants.tsv)
-#   make rom        the cartridge ROM, needs PVSNESLIB_HOME
-#   make fmt        format the C sources in place, needs clang-format
-#   make clean      remove build outputs
-#
-# The host build is the one that matters day to day: it compiles src/*.c and tests/*.c with the
-# host compiler, so the rules can be changed and proven without a 65816 toolchain.
-
-CC ?= cc
-CLANG_FORMAT ?= clang-format
-CFLAGS ?= -std=c17 -Wall -Wextra -Werror -pedantic -Isrc
-
-BUILD := build
-FIXTURES := fixtures/cases.txt
-SOURCES := $(wildcard src/*.c)
-HEADERS := $(wildcard src/*.h) tests/test.h
-UNIT_TEST := tests/unit_tests.c
-FIXTURE_RUNNER := tests/fixture_runner.c
-CART_SOURCES := $(wildcard cart/*.c)
-CART_HEADERS := $(wildcard cart/*.h)
-# The name the toolchain gives the ROM, which snes.mk is what sets.
-ROM := $(BUILD)/rom/scoundrel.sfc
-
-.PHONY: default test unit-test fixture-test mutation rom clean fmt fmt-check
-
-default: test
-
-test: unit-test $(if $(and $(wildcard $(FIXTURE_RUNNER)),$(wildcard $(FIXTURES))),fixture-test)
-
-unit-test: $(BUILD)/scoundrel-tests
-	./$(BUILD)/scoundrel-tests
-
-# The rules scenarios are shared with the TypeScript tests, so both implementations have to agree
-# on the same fixtures. Both files have to be present for the scenario run to mean anything.
-fixture-test: $(BUILD)/scoundrel-fixtures
-	./$(BUILD)/scoundrel-fixtures $(FIXTURES)
-
-# Stryker stops at the port: there is no 65816 mutant generator, so wrong rules are checked in by
-# hand in tools/mutants.tsv and the suite has to fail when one of them is built.
-mutation:
-	./tools/mutate.sh
-
-# The tests compile the logic for the host. The rules must never depend on the cartridge.
-$(BUILD)/scoundrel-tests: $(SOURCES) $(HEADERS) $(UNIT_TEST)
-	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -DSCOUNDREL_HOST $(SOURCES) $(UNIT_TEST) -o $@
-
-$(BUILD)/scoundrel-fixtures: $(SOURCES) $(HEADERS) $(FIXTURE_RUNNER)
-	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -DSCOUNDREL_HOST $(SOURCES) $(FIXTURE_RUNNER) -o $@
-
-# Formatting. The rules module is read more than it is written, so it stays formatted for real.
-fmt:
-	@if command -v $(CLANG_FORMAT) >/dev/null; then $(CLANG_FORMAT) -i $(SOURCES) $(HEADERS) \
-	  $(UNIT_TEST) $(CART_SOURCES); else echo "clang-format is required: make fmt" >&2; exit 1; fi
-
-fmt-check:
-	@if command -v $(CLANG_FORMAT) >/dev/null; then $(CLANG_FORMAT) --dry-run --Werror $(SOURCES) $(HEADERS) \
-	  $(UNIT_TEST) $(CART_SOURCES); else echo "clang-format is required: make fmt-check" >&2; exit 1; fi
-
-# ROM build. Requires a PVSnesLib release: https://github.com/alekmaul/pvsneslib/releases/latest
-ifneq ($(PVSNESLIB_HOME),)
-rom: $(ROM)
-	@sha256sum $(ROM) || shasum -a 256 $(ROM)
-
-# The toolchain compiles next to the sources and links in the directory it is run from, so the
-# cartridge is staged into build/rom in the layout of a PVSnesLib project: Makefile, src, and
-# src/cart. The toolchain runs a nested plain make, which is why the makefile is staged as Makefile.
-$(ROM): $(SOURCES) $(HEADERS) $(CART_SOURCES) $(CART_HEADERS) snes.mk
-	@rm -rf $(BUILD)/rom
-	@mkdir -p $(BUILD)/rom/src/cart
-	cp $(SOURCES) $(HEADERS) $(BUILD)/rom/src/
-	cp $(CART_SOURCES) $(CART_HEADERS) $(BUILD)/rom/src/cart/
-	cp snes.mk $(BUILD)/rom/Makefile
-	$(MAKE) -C $(BUILD)/rom
-else
-rom:
-	@echo "PVSNESLIB_HOME is not set. Install a PVSnesLib release and export PVSNESLIB_HOME."
+ifeq ($(strip $(PVSNESLIB_HOME)),)
+$(error "Please create an environment variable PVSNESLIB_HOME by following this guide: https://github.com/alekmaul/pvsneslib/wiki/Installation")
 endif
 
-clean:
-	rm -rf $(BUILD)
+export ROMNAME := scoundrel
+export ROMTITLE := SCOUNDREL
+
+# FastROM: the frame loop and the VBlank text flush run out of ROM, and the
+# slow-ROM memory waits cost about half the VBlank budget.
+export FASTROM := 1
+
+include ${PVSNESLIB_HOME}/devkitsnes/snes_rules
+
+.PHONY: all clean test bitmaps
+
+all: bitmaps $(ROMNAME).sfc
+
+# The SDK's rules know only that one stage comes from the one before it: the
+# .ps from its .c, the .asm from that, the .obj from that. None of them lists a
+# header, so a header change (CARD_Y, MAX_ATTACHED, a tile number in art.h)
+# leaves the old bytes in the ROM - luna caught that, and so does this. The
+# chain starts at the .ps, so the headers are prerequisites there. (The depth
+# matches the SDK's own source wildcards: our headers sit at one, two and three
+# directories down - src/game/game.h and src/ui/snes/ui.h are not the same shape.)
+HEADERS := $(wildcard src/*.h) $(wildcard src/*/*.h) $(wildcard src/*/*/*.h) assets/art.h assets/wall.h
+$(CFILES:.c=.ps): $(HEADERS)
+
+# Card art: tools/make_art.py draws every tile in code and writes the SNES
+# sprite data itself (assets/cards.pic: tile N at grid slot (N/8)*32 + (N%8)*2,
+# its 8x8 sub-tiles at slot +0, +1, +16, +17) plus the palette in index order.
+# gfx4snes is not used: it dedups identical 8x8 tiles and reorders the pool,
+# which shifts every tile number out from under assets/art.h. tools/check_art.py
+# proves the byte layout matches gfx4snes by comparing against .pic files from
+# the SDK (one 8x8 sheet, one 16x16 sheet).
+#
+# The dungeon wall comes from the same tool and the same kind of care: its tiles
+# are 8x8 background tiles in reading order (assets/dungeon.pic: tile N at byte
+# N*32), its map, torches and palette are in assets/wall.h, and its tile ids are
+# shared with the font, so it cannot be built with a palette of its own.
+PYTHON ?= python3
+
+bitmaps: assets/cards.pic assets/cards.pal assets/dungeon.pic
+
+assets/cards.pic assets/cards.pal assets/cards.png assets/dungeon.pic \
+		assets/dungeon.pal assets/dungeon.png assets/dungeon_wall.png \
+		assets/art.h assets/wall.h: tools/make_art.py tools/artcore.py
+	@echo generate card and wall art ...
+	$(PYTHON) tools/make_art.py
+
+# cards_data.asm only names the .pic/.pal, so make cannot see that the object
+# embeds them: say it out loud or a regenerated sheet never reaches the ROM.
+cards_data.obj: assets/cards.pic assets/cards.pal
+dungeon_data.obj: assets/dungeon.pic
+
+test: check-art
+	$(MAKE) -C test test
+
+# Verify the art pipeline before running the C tests: the .pic byte layout must
+# match gfx4snes (proved against .pic files from the SDK) and tile N of the pool
+# must be tile N of the sheet, which is what assets/art.h promises the C code -
+# and the wall must be the same identity check in the background layout, with a
+# map that only names tiles that exist and covers the screen with no holes.
+check-art: bitmaps
+	$(PYTHON) tools/check_art.py
+
+# cleanBuildRes is what removes the .obj files: cleanRom only touches the .sfc,
+# so without it a stale main.obj survives `snes.sh clean` and the ROM keeps
+# building from C code that no longer exists.
+clean: cleanBuildRes cleanRom cleanGfx
+	$(MAKE) -C test clean
+	rm -f assets/cards.pic assets/cards.pal assets/cards.inc assets/cards_data.as
+	rm -f assets/dungeon.pic assets/dungeon.pal

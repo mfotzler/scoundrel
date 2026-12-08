@@ -1,0 +1,49 @@
+# START deals a room; avoiding it leaves the rules engine in a state that does
+# not depend on the shuffle, so every value below is exact.
+#
+# Two rooms dealt out of a 44-card deck leaves 36 in it: the room is ROOM_SIZE
+# cards and an avoid moves the avoided room to the bottom and deals another 4
+# from the top.
+#
+# Input is `frame:mask`. Presses are held four frames, not one: the SDK latches
+# the pad in its VBlank handler, so a one-frame mask is never read by it.
+
+rom = "../scoundrel.sfc"
+sym = "../scoundrel.luna.sym"
+force_mapper = "lorom"
+frames = 120
+input = "30:0x1000,34:0,70:0x8000,74:0" # START, then B (avoid the room)
+
+[asserts]
+wdm_empty = true
+
+[asserts.values]
+"ui_screen" = 1       # SCREEN_ROOM
+"ui_game+0" = 20      # health: avoiding costs nothing
+"ui_game+20" = 4      # room_length: a full room, dealt again by the avoid
+# Avoiding does not consume cards: the avoided room goes to the BOTTOM of the
+# deck and the new room is dealt from the top, so the deck holds what it held -
+# 44 minus the 4 cards the first room took.
+"ui_game+65" = 40     # deck_length
+"ui_game+66" = 0      # GAME_IN_PROGRESS
+"ui_game+70" = 1      # must_complete_room: an avoided room must be completed
+"ui_game+71" = 0      # no potion drunk this room
+"ui_cursor" = 0       # the cursor sits on the first card
+
+[asserts.oam]
+visible = 65          # 4 cards x 16 sprites, plus the 32x32 cursor sprite
+
+[asserts.oam.sprites.0]
+x = 0         # CARD_X(0): the card band starts at the left screen edge
+y = 32        # CARD_Y
+tile = 0x1E0  # the frame tiles sit at the end of the art pool (art.h)
+w = 16
+h = 16
+priority = 3  # sprites over the background
+
+[asserts.ppu]
+inidisp = 0x0F
+
+[asserts.dma]
+unsafe_writes = 0      # the text map is flushed while the display is blanked
+max_vblank_bytes = 2048 # and that flush is one 32x32 map (1024 words), never more

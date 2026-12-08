@@ -1,0 +1,39 @@
+# Avoiding a room is all or nothing: it is an option only while the room is
+# untouched. Pressing A on a card closes the window, and the B press after it
+# must refuse without moving anything - so every number below is exact whatever
+# the shuffle dealt.
+#
+# START deals a room, A engages the card under the cursor, B then tries to avoid.
+# Presses are held four frames: the SDK latches the pad in its VBlank handler,
+# so a one-frame mask is never read by it.
+
+rom = "../scoundrel.sfc"
+sym = "../scoundrel.luna.sym"
+force_mapper = "lorom"
+frames = 120
+input = "30:0x1000,34:0,60:0x0080,64:0,90:0x8000,94:0"
+#       START, then A on the card under the cursor, then B to avoid
+
+[asserts]
+wdm_empty = true
+
+[asserts.values]
+"ui_screen" = 1          # SCREEN_ROOM: the refusal is not an exit
+"ui_game+20" = 3         # room_length: the engaged card, nothing else taken away
+"ui_game+65" = 40        # deck_length: 44 - the 4 cards the room took, no more
+"ui_game+70" = 0         # must_complete_room: the engine never took the avoid
+"ui_cursor" = 0          # the cursor never moved, and B did not move it either
+# The UI says why: "TOO LATE TO AVOID NOW" is what the player is shown.
+"ui_message+0" = 0x54    # T
+"ui_message+1" = 0x4f    # O
+"ui_message+2" = 0x4f    # O
+"ui_message+3" = 0x20    # the space after it
+
+[asserts.oam]
+visible = 65             # 4 cards x 16 sprites, plus the 32x32 cursor sprite
+
+[asserts.ppu]
+inidisp = 0x0F
+
+[asserts.dma]
+unsafe_writes = 0

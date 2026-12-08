@@ -1,7 +1,32 @@
-build/
+# PVSnesLib build artifacts
+*.obj
+*.ps
 *.sfc
-*.smd
 *.smc
-*.map
 *.sym
+*.symfull
+*.log
+*.dbg
+linkfile
+hdr.asm
+*.pic
+*.pal
+*.inc
+*.as
+*.bin
 *.o
+
+# host test output
+build/
+
+# generated for the emulator: wlalink's .sym, converted for luna's reader
+*.sym.map.json
+
+# the emulator itself, unpacked locally
+luna_v*/
+
+# emulator screenshots taken while checking the render
+screenshots/
+
+# python bytecode from the art tools
+__pycache__/
