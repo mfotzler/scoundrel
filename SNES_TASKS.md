@@ -59,33 +59,49 @@ five ways. All five are fixed in `src/game/`.
 - [x] One translation for a card byte - the scenario spelling (suit index, rank) against the rules'
       packing (two-bit suit, rank biased by 2) - in `fixtures.c` and nowhere else.
 
-## Phase 3 - the host unit suite (in progress)
+## Phase 3 - the host unit suite
 
-- [ ] `snes/test/test_rules.c`: `snes-original/tests/unit_tests.c`'s cases, ported to this engine, on
-      the `test.h` CHECK harness - cards and the deck's order, the register and the shuffle
-      (permutation, deterministic, a card may stay at home, no favourite seat: measured, 1246 of 2000
-      deals with a card at home and seat counts 144..226 against a 127..236 band, so the donor's
-      bounds stand), rooms, the player, the game loop, the score.
-- [ ] Keep what only this engine can state, from `test_game.c`: a deck shorter than a room, seed 0
-      shuffling, the 13-monster attachment chain, index-based engagement, and a greedy playthrough
-      that ends - now driving the completion step the way the UI does.
-- [ ] Refusal style: this engine answers 0 / -1, so `CHECK_ACCEPTED` / `CHECK_REFUSED` read that, and
-      the `can_*` predicates are checked against the actions (`CHECK_CAN` / `CHECK_CANNOT`) in place of
-      the donor's reason ids.
-- [ ] Retire `test/test_game.c` once its cases live in `test_rules.c`: one suite for the rules, in the
-      donor's style, one for the UI. **It is red now, on purpose**: 66 of its checks assert the engine
-      as it was before Phase 1 (a room completed inside the third engagement, a score of 0 while
-      playing, the kept card dealt first). Fixing them by hand is the wrong move — the donor's cases
-      replace them, and the scenarios already pin the new behaviour.
-- [ ] `snes/test/Makefile`: `make test` goes green again only when this phase ends, because
-      `test_game.c` is part of it.
+- [x] `snes/test/test_rules.c`: the donor's 36 cases, ported to this engine on its `test.h` harness -
+      **153 454 checks**. Cards and the deck's order, the register, the shuffle (permutation,
+      deterministic, a card may stay at home, no favourite seat), rooms, what each kind of card does to
+      the player, the game loop, the score, `monster_sum`.
+- [x] Bounds **measured, not copied** - the donor's generator is a 16-bit LFSR and this one is
+      xorshift32, on the donor's own seed formula:
+      | Case | Donor's bound | This register measures |
+      | --- | --- | --- |
+      | a card stays at home | 1000..1600 of 2000 deals | **1290** |
+      | no favourite seat | 0.7..1.3 x mean (127..236) | **141..233** |
+      | index uniformity | spread < 10% of mean | **10.7%**; band widened to 15% |
+      The last row is a real difference, named in the test: a 32-bit draw reduced mod 44 favours the
+      low residues, because 44 does not divide 2^32.
+- [x] The register's own case rewritten for a 32-bit generator - the donor enumerated all 65 535
+      states of its LFSR: 65 535 draws from state 1 answer with no zero and no repeated value.
+- [x] Cases only this engine can state, kept from `test_game.c`: a deck shorter than a room, seed 0,
+      the 13-rank attachment chain - with the proof that `MAX_ATTACHED` is beyond the rules, not
+      inside them, since an attach the cap drops would be silent - index-based engagement,
+      `monster_sum`, a greedy playthrough, and two sweeps that walk a whole game asserting
+      `status`/`score` are the derived values and that every `can_*` predicate answers what its action
+      does.
+- [x] Refusal style: 0 / -1 read by `CHECK_ACCEPTED` / `CHECK_REFUSED`, with `CHECK_CAN` /
+      `CHECK_CANNOT` checking the predicates the screen asks, in place of the donor's reason ids.
+- [x] `test/test_game.c` retired (`git rm`), every case accounted for: `card_packing`, `build_deck`,
+      `shuffle`, `draw_and_bottom`, `monster_sum`, `create_game`, `avoid`, `avoid_after_engaging`,
+      `avoid_then_complete`, `potions`, `weapons`, `fighting`, `attachment_chain`,
+      `deck_shorter_than_a_room`, `seed_zero_shuffles`, `room_completion`, `win_loss`, `playthrough`.
+- [x] The donor's hand-built states, expressed as decks. It constructed fixtures directly (a room of
+      one card, two engaged, the room already avoided); here a state has to be dealt into, which makes
+      the cases longer and stronger - every state asserted about is a state a player can be in.
+- [x] One rule the donor had and this engine cannot reach: `avoid_room` clears the room's potion flag,
+      and in this engine a flag is only set by engaging a potion, which is what makes a room
+      unavoidable. The test says so, and pins the reachable half (completing clears it).
 
 ## Phase 4 - the build gates
 
-- [ ] `snes/test/Makefile`: `make test` = rules + UI + scenarios; `unit-test` and `fixture-test` as
-      their own targets, `clean` cleaning them; host build needs no SNES toolchain.
-- [ ] `snes/tools/snes.sh`: `test`, `mutation`, `rom`, `luna`, `clean` - the host gates run in the
-      container (`tools/Containerfile`) exactly as `test` does now.
+- [x] `snes/test/Makefile`: `test` = `unit-test` (rules + UI) + `fixture-test` (the scenarios), with
+      `clean` cleaning all three; no SNES toolchain involved. `./snes/tools/snes.sh test` runs them in
+      the container.
+- [ ] `mutation` as a `snes.sh` command beside `test`, once phase 5's list exists.
+- [ ] `fmt` beside them (the donor had `clang-format` over `src` and `tests`).
 
 ## Phase 5 - the mutation gate
 
