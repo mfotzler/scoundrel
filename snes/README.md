@@ -8,19 +8,93 @@ design, and the port itself.
 
 Working, tested code:
 
-| Piece                                    | Status                                                                    |
-| ---------------------------------------- | ------------------------------------------------------------------------- |
-| `src/game` — rules engine in pure C      | Done, 656 host test checks (mirrors the Vitest suite 1:1)                 |
-| `src/ui/snes/ui.c` — screens + input map | Done, 57 228 headless test checks through a mock SDK (`test/mock/`)       |
-| `src/ui/snes/main.c` — hardware bring-up | Done                                                                      |
-| `scoundrel.sfc` — 256 KB LoROM FastROM   | Builds clean: 65% ROM used (incl. 16 KB art), 6% WRAM, wlalink header     |
-| Playable text-mode game                  | Yes: title → room (4 cards, HUD, cursor) → game over, D-pad + A/B/X/Start |
-| Flicker-free frame loop                  | Done, see "Frame budget" below                                            |
-| Card art (125 tiles, 64×64 cards)        | Done, see "Card art" below                                                |
-| Music, emulator CI (`luna test`)         | Music not started; emulator CI done, see "Emulator CI" below              |
+| Piece                                    | Status                                                                            |
+| ---------------------------------------- | --------------------------------------------------------------------------------- |
+| `src/game` — rules engine in pure C      | Done: 153 559 host unit checks, 878 shared-scenario checks                        |
+| `src/ui/snes/ui.c` — screens + input map | Done, 65 112 headless test checks through a mock SDK (`test/mock/`)               |
+| `src/ui/snes/main.c` — hardware bring-up | Done                                                                              |
+| Shared scenarios (`fixtures/cases.txt`)  | Done: the same file drives the TypeScript tests and the C runner, checksum-pinned |
+| Mutation gate (`tools/mutants.tsv`)      | Done: **159 wrong rules, 159 killed**                                             |
+| `scoundrel.sfc` — 256 KB LoROM FastROM   | Builds clean: 65% ROM used (incl. 16 KB art), 6% WRAM, wlalink header             |
+| Playable text-mode game                  | Yes: title → room (4 cards, HUD, cursor) → game over, D-pad + A/B/X/Start         |
+| Flicker-free frame loop                  | Done, see "Frame budget" below                                                    |
+| Card art (125 tiles, 64×64 cards)        | Done, see "Card art" below                                                        |
+| Dungeon wall on the text layer           | Done, see "Dungeon background" below                                              |
+| Emulator CI (`luna test`)                | Done: 5 manifests play the real ROM, 0 skipped                                    |
+| Music                                    | Not started (`snesmod`)                                                           |
 
 The engine has **no** hardware includes; the UI has **no** rules. Same boundary as
 `src/game` / `src/ui/cli` in the TypeScript original.
+
+## Testing
+
+Four gates, each proving something the others cannot. All of them run on the host with no SNES
+toolchain — the rules are pure C and the UI compiles against a mock SDK — and the last one runs the
+real ROM on a cycle-accurate emulator.
+
+```sh
+make -C snes/test test      # the rules, the UI, the shared scenarios
+./snes/tools/snes.sh test   # the same, inside the container toolchain (SteamOS has no compiler)
+./snes/tools/snes.sh mutation   # every wrong rule in tools/mutants.tsv, through that gate (~40 s)
+./snes/tools/snes.sh rom        # scoundrel.sfc
+./snes/tools/snes.sh luna       # build it, convert its symbols, run snes/tests
+```
+
+| Gate                | Checks                  | What it is, and what only it can see                                                                                                                                                                                                                                                                                                   |
+| ------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test/test_rules.c` | 153 559                 | The rules, unit tested: the deck and its order, the register, the shuffle (a permutation, deterministic, a card may stay home, no favourite seat), the room's three actions, every effect of every kind of card, the win, the loss, the score. The statistical and structural properties live here — no scenario spells them.          |
+| `test/test_ui.c`    | 65 112                  | The screens and the pad through `test/mock/`, the SDK mocked: sprite art per card, the cursor, the messages, the wall, the DMA discipline, eight scripted playthroughs that draw with **zero** VRAM writes. The only gate that sees the exact cards a seed puts on screen.                                                             |
+| `test/fixtures.c`   | 878                     | `fixtures/cases.txt` — the same scenarios the TypeScript suite reads, with the checksum at the end of the file proving both read the same bytes. This is the oracle: the rules move to it, never the other way. It is also the only gate that plays whole games far enough to empty the deck, so it alone sees the win condition bite. |
+| `tools/mutants.tsv` | 159 mutants, 159 killed | The rules stated wrongly, one at a time, each one applied to a copy of the tree and run through `make test`. A mutant that passes is a rule the tests cannot see.                                                                                                                                                                      |
+| `snes/tests/*.toml` | 5 manifests             | The real ROM on luna: WRAM by symbol, OAM, the PPU, the DMA discipline, and checkpoints **inside** `engage_card`.                                                                                                                                                                                                                      |
+
+The rules and the UI suites are the port's own; the scenarios are shared with the TypeScript
+implementation, which is what makes a rule change safe in two languages. `tools/gen_fixtures.mjs`
+regenerates every expectation in `fixtures/cases.txt` from the TypeScript rules, and the C runner
+reports any scenario where the two part company.
+
+### The mutation gate (the tests are proved to be able to fail)
+
+Stryker has TypeScript mutators; nothing generates 65816 mutants, so the port ships its own list of
+wrong rules and the harness to run them. `tools/mutants.tsv` is five tab fields per mutant — the
+name, the text the rule says, the text the wrong rule says, the file, and the number of sites that
+text sits at — and find and replace are literal text, so the list reads as a checklist of everything
+the rules commit to. `tools/mutate.mjs` applies one mutant to a scratch copy, runs the same gate,
+and digests `src` before and after: a mutant applied to `src/` would be a mutated specification.
+
+```sh
+./snes/tools/mutate.sh --check          # apply every mutant, build nothing: find a stale entry fast
+./snes/tools/mutate.sh --only=potion    # a slice
+MUTATE_GATE=rules-test ./snes/tools/mutate.sh --report=c.tsv   # one layer, to attribute coverage
+```
+
+Run one layer at a time, the three suites are each load-bearing:
+
+| Layer           | kills | uniquely                                                                                                                                         |
+| --------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| the rules suite | 155   | 25 — the register's period, the shuffle's seats, the weapon's wear limit, a deck shorter than a room, the cap on hit points                      |
+| the scenarios   | 109   | 2 — the win and the completion at a deck of three, which only a whole game reaches                                                               |
+| the UI suite    | 74    | 2 — a tap triple that keeps the register's period, and an unshuffled deck: both are legal rules, and only a pinned screen of exact cards notices |
+
+Four donor mutants are deliberately not on the list, and the file's footer explains why: a mutant
+only tests a rule if a state exists for the wrong rule to show in. Three of the four are unreachable
+by construction (the status term of `can_avoid` is implied by its engagement term, since hit points
+only fall by engaging a card; `can_complete_room`'s deck term is only ever asked about a deck of
+three or more; the engagement list is already clear before an avoid) and the fourth is an equivalent
+mutant — xorshift32 has 64 full-period tap triples, so moving a tap to another good triple is not a
+wrong rule.
+
+### The seed probe
+
+The screens seed the shuffle from the frame START is pressed on, so a scripted input buys a specific
+deck — and a test that asserts exact cards has to know that deck. `tools/seed_probe.c` runs the same
+pure-C rules the cartridge runs and prints the room a seed deals and what engaging it costs:
+
+```sh
+cc -std=c99 -O1 -Isnes/src/game snes/tools/seed_probe.c snes/src/game/{cards,deck,game,rng}.c -o build/seed_probe
+./build/seed_probe 46 46   # the room tests/death.toml is pinned to
+./build/seed_probe         # frames 20..140, marked where a room kills the player
+```
 
 ## Frame budget (why it flickered, and what fixed it)
 
@@ -137,13 +211,14 @@ tcc__r1 / sta.b tcc__r0`, and the constant folder keeps only the low byte,
   emulator: one frame never fires, two frames always do. The headless mock
   latches immediately, so a scripted press is stricter on hardware than in
   the tests.
-- **`game_state_t` is 72 bytes in the ROM, and 76 in the host tests.**
-  `game_status_t` is `int`-sized — 2 bytes on the 816, 4 on the host — and
-  `int16_t score` wants 2-byte alignment. So in the ROM `status` is at +66,
-  `score` at +68, `must_complete_room` at +70 and `potion_used_this_room` at
-  +71; on the host they are +68, +72, +74 and +75. Anyone reading the state
-  from outside the C code (a debugger, a `luna test` `[asserts.values]` key, a
-  WRAM peek) must use the ROM's offsets.
+- **`game_state_t` is 76 bytes in the ROM, and 80 in the host tests.**
+  `game_status_t` is `int`-sized — 2 bytes on the 816, 4 on the host — and `int16_t score` wants
+  2-byte alignment. So in the ROM `room_length` is +20, `deck_length` +65, `status` +66, `score` +68,
+  `must_complete_room` +70, `potion_used_this_room` +71, `engaged` +72..74 and `engaged_count` +75;
+  on the host the last five sit four bytes higher. Every field the luna manifests read is addressed by
+  its ROM offset, in decimal, and new fields have to be **appended** so the offsets a manifest already
+  asserts stay its own. Anyone reading the state from outside the C code (a debugger, a
+  `[asserts.values]` key, a WRAM peek) uses the ROM offsets.
 
 The headless tests check the sprite layer directly: every card's 16 sprites carry the
 face tiles, frame tiles and flips the screen should show, every card of a built deck
@@ -209,6 +284,40 @@ tile N at byte N*32, _not_ the sprite grid the card art uses), a cell is two
 bytes (tile number, then attribute), and that demo's own pool holds 392 tiles
 while its map never names one past 255 - the eight-bit tile number, proved by a
 vendor artifact rather than by us.
+
+## Rules of engagement
+
+These are not style preferences; they are what keeps a 65816 port testable. The first port wrote
+them, and the merged port keeps them:
+
+- **Integers only.** No `float`, no `double`, no division that a card game needs. Health, ranks,
+  damage and the score fit in 8 or 16 bits. The shuffle takes an integer straight out of the RNG, and
+  the RNG is xorshift32, not the float LCG the TypeScript uses. `int` is 16 bits on the 816, so score
+  and damage are `int16_t`.
+- **Fixed sizes, no allocation.** A 44-card deck, a 4-card room, an engagement list of 3, 13 attached
+  monsters, a 44-byte `game_state_t` block. Nothing is `malloc`ed, nothing is freed, no recursion.
+- **No hardware on the logic side of the boundary.** `src/game` may not include `pvsneslib.h` (it
+  includes no header that touches hardware at all); `src/ui/snes` may not contain a rule. The UI
+  derives its own text from the state, and the engine returns 0 / -1 — it has no message ids and no
+  strings.
+- **Derived state is read through functions, and written through.** `game_status` and `game_score`
+  read from the rest of the state, because a stored value can drift; the state also carries
+  `status`/`score` because the screens, the manifests and the debugger read them by offset — so every
+  action writes them through, and the tests pin that the stored fields and the functions never
+  disagree.
+- **State is handed in, never returned.** An aggregate (deck, room, player, game) is not a return
+  value, and not a local in a function that also takes one by value. 816-tcc addresses a stack frame
+  through one label with 8-bit displacements, so a struct returned by value needs a destination the
+  caller owns: the two assembler errors that established this were a 16-bit frame displacement and a
+  returned struct that silently memcpy'd past the caller's object. Take the state in, write it out.
+- **Declarations at the top of a block, C89 shape.** The engine is built by 816-tcc, which is C99-like
+  and quirky, and by the host compiler with `-Wall -Wextra -Werror`; the engine is the part that has
+  to build both ways, so it stays plain.
+- **Every rule change needs both sides green.** `npm test` (TypeScript, and the shared scenarios)
+  and `make -C snes/test test` must both pass, and `./snes/tools/snes.sh mutation` must still kill
+  every mutant: a rule the tests cannot see is a rule that will silently change. When a rule changes,
+  `fixtures/cases.txt` moves first — `node snes/tools/gen_fixtures.mjs` regenerates it from the
+  TypeScript rules, which are the oracle.
 
 ## Building
 
@@ -278,10 +387,17 @@ own — `[asserts.values]` keys go through the `.sym`, so a manifest asserts
   must not move anything, so `room_length` is still 3, the deck still holds 40,
   `must_complete_room` is still 0, and the message on screen is "TOO LATE TO AVOID
   NOW" — read out of WRAM as `ui_message` byte by byte (`0x54 0x4f 0x4f 0x20`).
-- `room.toml` — three cards engaged completes a room, measured from the inside by
-  a checkpoint on `engage_card` (`at_symbol`, `hit = 3`): the third arrival reads
-  the state _before_ that card goes away, so `room_length` is 2 and nothing has
-  been dealt yet.
+- `room.toml` — three cards engaged completes a room, measured from the inside by a checkpoint on
+  `engage_card` (`at_symbol`, `hit = 3`): the third arrival reads the state _before_ that card goes
+  away, so `room_length` is 2 and nothing has been dealt yet.
+- `death.toml` — the third card of a room kills the player, so the room is **never completed**. That
+  state is invisible at the frame granularity: three cards engaged is the win, and no hit points is a
+  loss. The manifest pins the engine's fields exactly — `engaged_count` 3, `room_length` 1, and
+  `deck_length` **40**, the number that proves no completion ran — and its checkpoint on the third
+  arrival at `engage_card` catches the moment before the fatal card is applied (8 hit points, 2 cards
+  engaged, a full deck). The room is a specific room, bought by the frame START is pressed on, so
+  `tools/seed_probe.c` is what names it; a fourth A after the death changes nothing, which is the
+  no-moves rule read off the machine.
 
 `luna mcp` is the interactive version of the same surface — 148 tools over
 stdio, the same `luna-api` the CLI and GUI call. `snes/tools/sym2luna.py`
@@ -386,26 +502,38 @@ nocash's fullsnes register spec, awesome-snesdev curated list.
 
 ```
 snes/
-├── README.md            ← research, design, build instructions
+├── README.md            ← this file: research, design, build and test instructions
 ├── Makefile             ← includes PVSnesLib's snes_rules (auto hdr.asm + linkfile)
-├── tools/
-│   ├── Containerfile    ← host toolchain container (make + gcc) for SteamOS
-│   └── snes.sh          ← toolchain / test / rom / clean helper
+├── scoundrel.sfc        ← the ROM, 256 KB LoROM FastROM
+├── scoundrel.luna.sym   ← wlalink's .sym in the spelling luna reads (tools/sym2luna.py writes it)
+├── fixtures/
+│   └── cases.txt        ← the shared scenarios: the same bytes drive the TS tests and the C runner
 ├── src/
 │   ├── game/            ← pure C rules engine, NO hardware/PVSnesLib includes
-│   │   ├── cards.h/.c   (suit/rank helpers, packed 1-byte cards)
-│   │   ├── deck.h/.c    (build_deck 44 cards, shuffle, draw, to_bottom, monster_sum)
-│   │   ├── game.h/.c    (create_game, avoid_room, engage_card, is_weapon_usable, scoring)
-│   │   └── rng.h/.c     (injectable xorshift32 — deterministic tests)
+│   │   ├── cards.h/.c   (suit/rank helpers, packed 1-byte cards, the reduced deck)
+│   │   ├── deck.h/.c    (build_deck 44 cards, shuffle, draw, bottom, monster_sum)
+│   │   ├── game.h/.c    (create_game, avoid, engage, complete, the predicates, status, score)
+│   │   └── rng.h/.c     (xorshift32 — a seed passed in, so a test fixes the deck)
 │   └── ui/snes/         ← PVSnesLib code ONLY: no rules
 │       ├── main.c       (hardware bring-up + frame loop)
-│       └── ui.c/.h      (title/room/game-over screens, D-pad cursor, messages)
-├── assets/              ← generated art: cards.pic (tile pool) + cards.pal + cards.png + art.h
-└── test/
-    ├── Makefile         ← host test build (gcc, -Wall -Wextra -Werror)
-    ├── test_game.c      ← rules engine tests, mirrors the Vitest suite 1:1
-    ├── test_ui.c        ← headless UI tests: screens, input map, messages
-    └── mock/snes.h/.c   ← mock of the PVSnesLib API (text console + joypad)
+│       └── ui.c/.h      (title/room/game-over screens, cursor, messages, the wall, the fade)
+├── assets/              ← generated art: cards.pic/.pal/.png, dungeon.pic/.map/.pal, art.h, wall.h
+├── test/                ← host tests, built by the host compiler
+│   ├── Makefile         (test, rules-test, ui-test, fixture-test, mutation, clean)
+│   ├── test.h           (the check harness: test_case() names the scenario, CHECK_* the assertions)
+│   ├── test_rules.c     (the rules, unit tested: 153 559 checks)
+│   ├── test_ui.c        (the screens on a mock SDK: 65 112 checks)
+│   ├── fixtures.c       (the shared scenarios: 878 checks, plus the invariants)
+│   └── mock/            (snes.h/.c: the SDK mocked — text console, pad, sprites, VRAM, DMA)
+├── tests/               ← luna manifests: avoid, boot, death, midroom, room
+└── tools/
+    ├── snes.sh          (toolchain | test | rom | luna | mutation | clean, in the container)
+    ├── Containerfile    (the toolchain image: Arch + make + gcc + 816-tcc)
+    ├── mutants.tsv      (159 wrong rules)  ·  mutate.mjs/mutate.sh (the gate that kills them)
+    ├── gen_fixtures.mjs (regenerates fixtures/cases.txt from the TypeScript rules)
+    ├── seed_probe.c     (what room a seed deals — for tests that pin exact cards)
+    ├── make_art.py + artcore.py + check_art.py + pngread.py   (the art pipeline)
+    └── sym2luna.py      (wlalink .sym → luna's spelling, so manifests assert by name)
 ```
 
 ### TypeScript → C mapping
@@ -438,13 +566,17 @@ Keep it C89-compatible so any 65816 compiler (816-tcc, vbcc, Calypsi) can build 
 
 ### Testing strategy (mirrors the repo's quality gates)
 
-| Gate             | Host (TS today)      | SNES port equivalent                                                                                                                                                                    |
-| ---------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit tests       | Vitest               | **Done** — `test/test_game.c` (662 checks) + `test/test_ui.c` (57 228 checks, mock SDK incl. the sprite layer)                                                                          |
-| Mutation tests   | Stryker              | **Mull** (LLVM-based mutation testing) over the host build of `src/game` — not wired yet                                                                                                |
-| Typecheck/lint   | tsc, ESLint          | **Done** — `-Wall -Wextra -Werror`; `snestools` validates the ROM header/checksum                                                                                                       |
-| Playthrough test | scripted CLI answers | **Done twice** — `test_ui.c` plays 8 full games to the game-over screen in the mock, and `luna test snes/tests` plays the real ROM, asserting WRAM, OAM, the PPU and the DMA discipline |
-| `npm run play`   | terminal             | ROM in Mesen2; flashcart (SD2SNES / Everdrive) for real hardware                                                                                                                        |
+| Gate             | Host (TypeScript)             | SNES port equivalent                                                                                                                                                                        |
+| ---------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit tests       | Vitest                        | **Done** — `test/test_rules.c` (153 559 checks) and `test/test_ui.c` (65 112, mock SDK incl. the sprite layer and the DMA discipline)                                                       |
+| Shared scenarios | `tests/snes-fixtures.test.ts` | **Done** — `fixtures/cases.txt` is read by both: the TypeScript test and `test/fixtures.c` (878 checks), with the file's checksum proving the same bytes. The oracle.                       |
+| Mutation tests   | Stryker                       | **Done** — `tools/mutants.tsv` + `tools/mutate.mjs`: 159 wrong rules, 159 killed, tree byte-identical. No 65816 mutant generator exists, so the list is the generator.                      |
+| Typecheck/lint   | tsc, ESLint                   | **Done** — `-Wall -Wextra -Werror` on every host binary; wlalink validates the ROM header/checksum                                                                                          |
+| Playthrough test | scripted CLI answers          | **Done twice** — 8 scripted games in the mock, and `luna test snes/tests` plays the real ROM (5 manifests: WRAM by symbol, OAM, the PPU, the DMA discipline, checkpoints inside the engine) |
+| `npm run play`   | terminal                      | ROM in Mesen2/luna; flashcart (SD2SNES / Everdrive) for real hardware                                                                                                                       |
+
+A rule change is only finished when both sides are green: `npm test` and
+`make -C snes/test test`, with `./snes/tools/snes.sh mutation` still killing every mutant.
 
 ## Risks & open questions
 
@@ -461,7 +593,11 @@ Keep it C89-compatible so any 65816 compiler (816-tcc, vbcc, Calypsi) can build 
    `tools/check_art.py` proves the byte layout against a shipped `.pic`, and
    `assets/art.h` pins the tile numbers. Remaining unknowns: tilemap backgrounds and
    larger palettes (mode 3/4), if the game ever wants more than the 16-color sprite set.
-5. **Mutation testing on C** (Mull) is less turnkey than Stryker; host-only, same as Stryker's role.
+5. **Mutation testing on C** — solved by owning the list: no 65816 mutant generator exists (Mull
+   targets LLVM), so `tools/mutants.tsv` is a hand-written catalogue of the rules stated wrongly and
+   `tools/mutate.mjs` is the harness. It is less automated than Stryker and more honest: every entry
+   names a rule, the footer says which donor mutants are impossible to kill and why, and the gate
+   refuses to run a mutant whose source text has moved.
 6. **No host compiler on SteamOS** (immutable system). Solved: everything builds in the podman
    container from `tools/Containerfile`.
 
@@ -476,6 +612,8 @@ Keep it C89-compatible so any 65816 compiler (816-tcc, vbcc, Calypsi) can build 
 5. ~~Scripted playthrough test against the real ROM in CI~~ — done with `luna test`
    (`snes/tests/`, driven by `tools/snes.sh luna`) rather than Mesen2 Lua: the runner
    asserts machine state, not screenshots, and has checkpoints inside the engine.
-6. Wire Mull mutation testing over the host build of `src/game`.
+6. ~~Wire mutation testing over the host build of `src/game`~~ — done as `tools/mutants.tsv` +
+   `tools/mutate.sh`: 159 mutants, 159 killed. Stryker/Mull have no 65816 mutators, so the port states
+   its own wrong rules.
 7. Polish: title music (`snesmod`), card flip animation, art pass 2 (potion ranks read
    too similar, monster silhouettes must survive 2× upscale).

@@ -81,6 +81,24 @@ Progress tracker. Mark tasks `[x]` when done. Game logic lives in `src/game`, UI
 - [x] Dev server serving the app shell and the compiled modules (`npm run web`, `HOST`/`PORT`)
 - [x] Acceptance tests: the page provides every element the UI reaches for, manifest and icons resolve, leaderboard ordering and cap
 
+## Phase 9 — Super Nintendo port (see `SNES_TASKS.md`)
+
+- [x] The port merged: `snes/` plays (sprite cards, dungeon wall, HUD, messages) and carries the first
+      port's testing style — the shared scenarios, the unit suite, the checked-in mutation list
+- [x] The rules engine shaped like the TypeScript oracle: an engagement list, completing a room as an
+      action of its own, a live score read from the state, the kept card dealt last, full damage when a
+      worn-out weapon is used
+- [x] Shared scenarios: `snes/fixtures/cases.txt` drives `tests/snes-fixtures.test.ts` and
+      `snes/test/fixtures.c`, checksum-pinned, and both are green
+- [x] Host gates: `make -C snes/test test` — rules 153 559 checks, UI 65 112 on a mocked SDK, scenarios 878
+- [x] Mutation gate: `tools/mutants.tsv` states 159 wrong rules, `tools/mutate.sh` runs them through the
+      host tests — 159 killed, 0 survived, source tree byte-identical; per-layer coverage recorded
+- [x] Emulator CI: `./snes/tools/snes.sh luna` — 5 manifests on the real ROM (WRAM by symbol, OAM, PPU,
+      DMA discipline, checkpoints inside `engage_card`), `5 passed, 0 failed, 0 skipped`
+- [x] Container toolchain: pinned PVSnesLib 4.8.0 (sha256 verified), `RUNTIME=podman|docker`
+- [ ] `fmt` for the C (the donor had `clang-format` over `src` and `tests`)
+- [ ] Music (title screen, `snesmod`)
+
 ## Phase 10 — Scoring: the win forgives its leftovers
 
 - [x] Winning scores the remaining hit points alone: monsters left in the deck are forgiven

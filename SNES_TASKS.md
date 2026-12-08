@@ -7,14 +7,14 @@ list, and a host unit suite. The goal is the first with the second's testing sty
 
 ## Decisions, already made
 
-| Question | Answer |
-| --- | --- |
-| Where does the merged port live? | `snes/`. `snes-original/` is the donor: its tests, scenarios and tooling get grafted, then it goes. |
-| Which engine wins? | `snes/`'s (`src/game/{cards,deck,game,rng}`). The shared scenarios are the oracle, so where the engine did not satisfy them, the **engine moved**. |
-| What is grafted? | `fixtures/cases.txt` + `tools/gen_fixtures.mjs` + a C scenario runner; the mutation gate (`mutants.tsv`, `mutate.sh`, `make mutation`); `snes-original`'s unit cases as the test bodies, on its `test.h` harness. |
-| What is dropped? | `snes-original`'s screen and its pipeline: `cart/`, `art/tiles.txt`, `tools/tiles.mjs`, `snes.mk`, `research/`, `TOOLCHAIN.md`. The generated art, sprites, wall and mock-SDK tests are the ones we keep. |
-| UX | Untouched. Where the rules gained an action the player never presses for, the UI takes it itself. |
-| Build path | **Both.** romdev is the dev loop (it runs the ROM on snes9x: screenshots, sprite/VRAM/DMA inspectors, breakpoints, a live playtest window); the pinned 4.8.0 container build stays the ROM of record, with luna CI. The C is the same in both. |
+| Question                         | Answer                                                                                                                                                                                                                                         |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where does the merged port live? | `snes/`. `snes-original/` is the donor: its tests, scenarios and tooling get grafted, then it goes.                                                                                                                                            |
+| Which engine wins?               | `snes/`'s (`src/game/{cards,deck,game,rng}`). The shared scenarios are the oracle, so where the engine did not satisfy them, the **engine moved**.                                                                                             |
+| What is grafted?                 | `fixtures/cases.txt` + `tools/gen_fixtures.mjs` + a C scenario runner; the mutation gate (`mutants.tsv`, `mutate.sh`, `make mutation`); `snes-original`'s unit cases as the test bodies, on its `test.h` harness.                              |
+| What is dropped?                 | `snes-original`'s screen and its pipeline: `cart/`, `art/tiles.txt`, `tools/tiles.mjs`, `snes.mk`, `research/`, `TOOLCHAIN.md`. The generated art, sprites, wall and mock-SDK tests are the ones we keep.                                      |
+| UX                               | Untouched. Where the rules gained an action the player never presses for, the UI takes it itself.                                                                                                                                              |
+| Build path                       | **Both.** romdev is the dev loop (it runs the ROM on snes9x: screenshots, sprite/VRAM/DMA inspectors, breakpoints, a live playtest window); the pinned 4.8.0 container build stays the ROM of record, with luna CI. The C is the same in both. |
 
 ## Phase 0 - branch and checkpoint
 
@@ -151,6 +151,7 @@ the rules commit to, each one stated wrongly, and the tests are trusted to cover
         the exact cards a seed deals, so it sees the deck order change) and `create_game does not
         shuffle the deck` (a deck dealt in build order is a perfectly legal deck; only a pinned screen
         notices).
+
 - [x] Four donor entries have no counterpart, and the file's footer states why - a mutant only tests a
       rule if a state exists for the wrong rule to show in. Three are unreachable by construction (the
       status term of `can_avoid` is implied by its engagement term, since hit points only fall by
@@ -195,9 +196,9 @@ The manifests in `snes/tests/` assert machine state by symbol and offset. The en
 The "blocked" note in the earlier draft was wrong in both directions, and the fix was small.
 
 - **luna is here.** `snes/luna_v1.44.0_linux_x86_64/luna` runs, and all four manifests pass - against
-      the committed pre-merge ROM, and again against **the merged engine's ROM**: `avoid`, `boot`,
-      `midroom`, `room`, `4 passed, 0 failed, 0 skipped`. No `fbhash`/VRAM block needed recapturing:
-      the merged rules did not move a pixel at the pinned frames.
+  the committed pre-merge ROM, and again against **the merged engine's ROM**: `avoid`, `boot`,
+  `midroom`, `room`, `4 passed, 0 failed, 0 skipped`. No `fbhash`/VRAM block needed recapturing:
+  the merged rules did not move a pixel at the pinned frames.
 - [x] `snes/tools/snes.sh`: `RUNTIME=podman|docker`, autodetected, printed on each run. Docker needed
       two more things podman tolerates: `-f .../Containerfile` (docker only reads `Dockerfile` by
       default) and no `:Z` volume label (SELinux is podman's concern). One `in_container` helper now
@@ -228,12 +229,12 @@ The "blocked" note in the earlier draft was wrong in both directions, and the fi
 
 Driven by pad input on the running ROM (romdev, snes9x, WRAM read by offset), one room:
 
-| | hp | room | room_len | deck | score | engaged (count) |
-| --- | --- | --- | --- | --- | --- | --- |
-| room dealt | 20 | `c1 03 81 04` | 4 | 40 | **-202** | `ff ff ff` (0) |
-| engage `c1` (monster 3) | 17 | `03 81 04` | 3 | 40 | -202 | `c1` (1) |
-| engage `03` (potion 5) | 20 | `81 04` | 2 | 40 | -202 | `c1 03` (2) |
-| engage `81` → room completed | 17 | `86 8c 8a **04**` | 4 | 37 | -168 | `ff ff ff` (0) |
+|                              | hp  | room              | room_len | deck | score    | engaged (count) |
+| ---------------------------- | --- | ----------------- | -------- | ---- | -------- | --------------- |
+| room dealt                   | 20  | `c1 03 81 04`     | 4        | 40   | **-202** | `ff ff ff` (0)  |
+| engage `c1` (monster 3)      | 17  | `03 81 04`        | 3        | 40   | -202     | `c1` (1)        |
+| engage `03` (potion 5)       | 20  | `81 04`           | 2        | 40   | -202     | `c1 03` (2)     |
+| engage `81` → room completed | 17  | `86 8c 8a **04**` | 4        | 37   | -168     | `ff ff ff` (0)  |
 
 That is every rule the merge moved, on hardware: the **score is live** (it was 0 until game over),
 the room **remembers what it engaged**, the completion is taken by the UI in the same input (no

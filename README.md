@@ -4,7 +4,7 @@ This is an implementation of the single player card game, Scoundrel.
 
 # Tech
 
-This is a typescript project using nvm and node 26. The user interface is separate from the game logic. There are two user interfaces: a command line terminal one and a web frontend that plays on a phone.
+This is a typescript project using nvm and node 26. The user interface is separate from the game logic. There are two user interfaces in TypeScript: a command line terminal one and a web frontend that plays on a phone. There is also a Super Nintendo port, in C, in `snes/`.
 
 Unit tests and mutation tests are a must. We want good code quality.
 
@@ -13,6 +13,8 @@ Unit tests and mutation tests are a must. We want good code quality.
 - `src/game` — game logic only: cards, deck, dungeon rooms, player (health and weapons), and the game itself (win, loss, score). No UI imports.
 - `src/ui/cli` — the command line terminal UI: drives `src/game` and renders it. No game rules of its own.
 - `src/ui/web` — the web frontend: drives `src/game` in the browser and keeps finished runs in a localStorage leaderboard. No game rules of its own. The app shell it renders into lives in `web/`.
+- `snes/src/game` — the same rules in pure C, for a cartridge: no hardware includes, no allocation, integers only. Tested twice over on the host, and against the shared scenarios the TypeScript reads (`snes/fixtures/cases.txt`).
+- `snes/src/ui/snes` — the cartridge UI on PVSnesLib: sprites, the text console, the pad. No game rules of its own.
 
 ## Scripts
 
@@ -115,6 +117,28 @@ The game is lost if the user reaches 0 or less hit points.
 # Scoring
 
 The user receives negative score for the sum of all monsters remaining in the dungeon deck when they lose. In the winning case, the user receives positive score for their remaining hit points, and the monsters left in the deck are forgiven.
+
+# Super Nintendo Port
+
+`snes/` is the same game on a cartridge: the rules rebuilt in pure C, the cards drawn as sprites, and
+the dungeon wall painted into the text layer. `snes/README.md` is that port's own document — the
+toolchain research, the frame budget, the art pipeline, and everything the emulator measured.
+
+The rules exist twice, in TypeScript and in C, so they are tested as one thing. `snes/fixtures/cases.txt`
+is a set of scenarios both implementations read, and the checksum at the end of the file proves the
+two runners read the same bytes. That file is the oracle: when a rule changes, it changes first,
+regenerated from the TypeScript by `node snes/tools/gen_fixtures.mjs`.
+
+The gates, beside the npm ones:
+
+- `npm run check` — typecheck, lint, format check and tests, the shared scenarios included
+- `make -C snes/test test` — the rules unit tested (153 559 checks), the cartridge UI against a mocked SDK (65 112), the shared scenarios (878)
+- `./snes/tools/snes.sh mutation` — 159 wrong rules stated one at a time in the C source, every one caught by those tests
+- `./snes/tools/snes.sh rom` — build `snes/scoundrel.sfc` (pinned PVSnesLib 4.8.0 in a container: `RUNTIME=podman|docker`)
+- `./snes/tools/snes.sh luna` — play the ROM as CI: 5 manifests assert WRAM by symbol, the sprite layer, the PPU, the DMA discipline, and checkpoints inside the engine's own routines
+
+A rule change is finished when both sides are green: `npm test`, `make -C snes/test test`, and the
+mutation gate still killing every mutant.
 
 # Web UI
 

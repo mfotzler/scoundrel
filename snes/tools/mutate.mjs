@@ -18,7 +18,17 @@
  *                                whose source text has moved
  *   tools/mutate.sh --only=potion   only the mutants whose name matches
  */
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  readdirSync,
+  statSync,
+} from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -31,8 +41,10 @@ const only = argv.find((a) => a.startsWith('--only='))?.slice('--only='.length);
 const report = argv.find((a) => a.startsWith('--report='))?.slice('--report='.length);
 // The gate a mutant has to fail. The default is every suite; one suite at a time is how the gate
 // says which layer of the tests is the one that sees a rule.
-const gate = argv.find((a) => a.startsWith('--gate='))?.slice('--gate='.length) ??
-  process.env.MUTATE_GATE ?? 'test';
+const gate =
+  argv.find((a) => a.startsWith('--gate='))?.slice('--gate='.length) ??
+  process.env.MUTATE_GATE ??
+  'test';
 const perMutantSeconds = Number(process.env.MUTATE_TIMEOUT ?? 180);
 
 /** The tree the host tests build: the rules, the suites, the scenarios, and the art headers. */
@@ -60,7 +72,10 @@ function walk(dir, prefix = '') {
 function digest(dir) {
   const hash = createHash('sha256');
   for (const file of walk(dir).sort()) {
-    hash.update(file).update('\0').update(readFileSync(join(dir, file)));
+    hash
+      .update(file)
+      .update('\0')
+      .update(readFileSync(join(dir, file)));
   }
   return hash.digest('hex');
 }
@@ -96,7 +111,9 @@ try {
   const mutants = readFileSync(join(snes, 'tools/mutants.tsv'), 'latin1')
     .split('\n')
     .map((line) => line.split('\t'))
-    .filter((fields) => fields.length >= 4 && !fields[0].startsWith('#') && fields[0].trim() !== '');
+    .filter(
+      (fields) => fields.length >= 4 && !fields[0].startsWith('#') && fields[0].trim() !== '',
+    );
 
   let run = 0;
   let killed = 0;
@@ -127,7 +144,9 @@ try {
     // moved with the source.
     const matches = original.split(needle).length - 1;
     if (matches !== expected) {
-      out(`  UNAPPLIED  ${name}: the text matches ${matches} times in ${file}, the entry says ${expected}`);
+      out(
+        `  UNAPPLIED  ${name}: the text matches ${matches} times in ${file}, the entry says ${expected}`,
+      );
       unapplied++;
       continue;
     }
@@ -162,7 +181,9 @@ try {
   if (report) {
     // One line per mutant, naming the gate this run asked: several runs into one file say which layer
     // of the tests sees which rule.
-    const lines = results.map(([name, wasKilled]) => `${gate}\t${name}\t${wasKilled ? 'killed' : 'survived'}`);
+    const lines = results.map(
+      ([name, wasKilled]) => `${gate}\t${name}\t${wasKilled ? 'killed' : 'survived'}`,
+    );
     if (isFile(report)) {
       appendFileSync(report, lines.join('\n') + '\n');
     } else {
@@ -174,7 +195,11 @@ try {
   out('');
   out(`  ${run} mutants: ${killed} killed, ${survived} survived, ${unapplied} unapplied`);
   if (checkOnly) {
-    out(unapplied === 0 ? '  ok: every mutant applies to exactly one place.' : '  FAIL: fix the entries above.');
+    out(
+      unapplied === 0
+        ? '  ok: every mutant applies to exactly one place.'
+        : '  FAIL: fix the entries above.',
+    );
     process.exit(unapplied === 0 ? 0 : 1);
   }
   if (unapplied !== 0) {
