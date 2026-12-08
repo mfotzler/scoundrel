@@ -14,6 +14,7 @@ list, and a host unit suite. The goal is the first with the second's testing sty
 | What is grafted? | `fixtures/cases.txt` + `tools/gen_fixtures.mjs` + a C scenario runner; the mutation gate (`mutants.tsv`, `mutate.sh`, `make mutation`); `snes-original`'s unit cases as the test bodies, on its `test.h` harness. |
 | What is dropped? | `snes-original`'s screen and its pipeline: `cart/`, `art/tiles.txt`, `tools/tiles.mjs`, `snes.mk`, `research/`, `TOOLCHAIN.md`. The generated art, sprites, wall and mock-SDK tests are the ones we keep. |
 | UX | Untouched. Where the rules gained an action the player never presses for, the UI takes it itself. |
+| Build path | **Both.** romdev is the dev loop (it runs the ROM on snes9x: screenshots, sprite/VRAM/DMA inspectors, breakpoints, a live playtest window); the pinned 4.8.0 container build stays the ROM of record, with luna CI. The C is the same in both. |
 
 ## Phase 0 - branch and checkpoint
 
@@ -72,7 +73,12 @@ five ways. All five are fixed in `src/game/`.
       the `can_*` predicates are checked against the actions (`CHECK_CAN` / `CHECK_CANNOT`) in place of
       the donor's reason ids.
 - [ ] Retire `test/test_game.c` once its cases live in `test_rules.c`: one suite for the rules, in the
-      donor's style, one for the UI.
+      donor's style, one for the UI. **It is red now, on purpose**: 66 of its checks assert the engine
+      as it was before Phase 1 (a room completed inside the third engagement, a score of 0 while
+      playing, the kept card dealt first). Fixing them by hand is the wrong move — the donor's cases
+      replace them, and the scenarios already pin the new behaviour.
+- [ ] `snes/test/Makefile`: `make test` goes green again only when this phase ends, because
+      `test_game.c` is part of it.
 
 ## Phase 4 - the build gates
 
@@ -106,9 +112,38 @@ The manifests in `snes/tests/` assert machine state by symbol and offset. The en
       until the completion lands, and the win arrives with a deck that cannot deal.
 - [ ] `luna test` run and `fbhash`/VRAM blocks recaptured with `--update` where the pixels legitimately
       moved (the kept card now sits in the last slot).
-- **Blocked on this machine**: the ROM build needs PVSnesLib (`PVSNESLIB_HOME`) and the container
-  runtime; neither `podman` nor the SDK is installed here, and no toolchain gets installed by hand.
-  These tasks run where `./snes/tools/snes.sh rom` and `... luna` work.
+
+### Toolchain findings (measured on this machine, 2026-12-08)
+
+The "blocked" note in the earlier draft was wrong in both directions, and the fix is small.
+
+- **luna is here.** `snes/luna_v1.44.0_linux_x86_64/luna` runs, and all four manifests **pass against
+  the committed (pre-merge) ROM**: `boot`, `avoid`, `midroom`, `room`. Emulator CI is not the blocker.
+- **romdev's luna MCP server reads this ROM by symbol**: `load_symbols` on `scoundrel.luna.sym`
+  (1904 labels) and `resolve_symbol('ui_game')` → `$7E:2000`, so state can be peeked by name.
+- **The one real blocker is a rebuilt ROM.** The pinned path needs the PVSnesLib **4.8.0** release
+  (`~/pvsneslib`, a 20 MB pinned zip with its sha256 in `snes/README.md`) and a container runtime.
+  `podman` is **not on PATH**; `docker` is, with a running daemon.
+  - [ ] `snes/tools/snes.sh`: pick the runtime (`RUNTIME=podman|docker`, autodetected) instead of
+        hardcoding `podman`, and say which one ran. Note: docker needs no `:Z` label; podman does on
+        SELinux.
+  - [ ] Install the pinned SDK by the README's own command, verify the sha256, and build:
+        `./snes/tools/snes.sh rom` → `... luna`.
+- **romdev cannot be the ROM-of-record build, and can be the dev-loop one.** `build` for SNES is
+  `tcc816+wladx` — the same 816-tcc the SDK ships — and it rendered this project's committed ROM
+  (title screen, sprite cards, dungeon wall) on its snes9x core. Its vendored SDK is
+  **PVSnesLib 4.5.0**, not 4.8.0, and 4.5.0 has **no built-in console font**:
+  `consoleInitText(palnum, palsize, tilfont, palfont)` (4.5.0) vs `consoleInitDefaultText(priority)`
+  (4.8.0), which is what `main.c` calls, and the whole dungeon-wall trick (the wall is the default
+  font's never-printed glyphs, tile ids 128+) is built on that font.
+  - [ ] Decision (open): to build our UI under romdev, the port must **own its font** — `make_art.py`
+        draws the 256-glyph 4bpp font + palette, `art.h` declares it, `main.c` picks the console call
+        from `_PVSNESLIB_MAJOR_/_PVSNESLIB_MINOR_` (both trees define them). That is the whole cost,
+        it makes the font project art (stronger wall invariants), and it moves the pinned ROM of
+        record, so the luna pins get recaptured with it.
+  - Kept from this probe: `src/ui/snes/{ui.c,ui.h}` now name the engine headers **from the project
+    root**, because romdev's build flattens sources into one directory and cannot follow a `../`.
+    That is also how the SDK build already resolved them, so the pinned path is unaffected.
 
 ## Phase 7 - the docs
 
