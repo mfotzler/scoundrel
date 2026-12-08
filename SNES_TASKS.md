@@ -249,29 +249,69 @@ caps at 20 (`potion_used_this_room` +71 set, health 17 → 20, not 22).
 
 ## Phase 7 - the docs
 
-- [ ] `snes/README.md`: the layout of the merged port, the gates and what each one proves, and the
-      donor's "rules of engagement" rewritten for this engine - integers only, fixed sizes, no hardware
-      outside `src/ui/snes`, and **every rule change needs both sides green**: the scenarios first,
-      `npm test` and `make -C snes/test test` with them.
-- [ ] The offsets a debugger needs: `game_state_t` is 76 bytes in the ROM and 80 on the host, with
-      `status` +66, `score` +68, `must_complete_room` +70, `potion_used_this_room` +71, `engaged` +72,
-      `engaged_count` +75.
-- [ ] The two divergences this merge closed, written down where a reader will meet them: the score is
-      live, and completing a room is an action the UI takes for the player.
-- [ ] `TASKS.md` and the root `README.md`: the SNES gates listed beside the TypeScript ones.
+- [x] `snes/README.md` meets the port that exists: the current-state numbers (rules 153 559 checks,
+      UI 65 112, scenarios 878, 159 mutants, 5 manifests), a **Testing** section that says what each of
+      the four gates proves and what only it can see (with the per-layer mutation coverage and the seed
+      probe), the layout tree naming every tool and test, the testing-strategy table with the mutation
+      row no longer "not wired yet", and Mull off the risk list.
+- [x] The donor's **rules of engagement**, rewritten for this engine: integers only (and `int` is 16
+      bits on the 816, so score and damage are `int16_t`); fixed sizes, no allocation, no recursion;
+      no hardware on the logic side of the boundary and no rule on the UI side; derived state read
+      through functions and written through, because the cartridge, the screens and the manifests read
+      the stored fields by offset; state handed in, never returned (with the two 816-tcc assembler
+      failures that established it stated inline, so nothing dangles once `TOOLCHAIN.md` is deleted);
+      C89 shape; and **every rule change needs both sides green**, fixtures first.
+- [x] The offsets a debugger needs, as the ROM has them, in decimal: `room_length` +20, `deck_length`
+      +65, `status` +66, `score` +68, `must_complete_room` +70, `potion_used_this_room` +71, `engaged`
+      +72..74, `engaged_count` +75; the state is 76 bytes in the ROM and 80 on the host, and new fields
+      are **appended** so a manifest's offsets stay its own.
+- [x] The two divergences this merge closed, where a reader meets them: the score is **live** (it was 0
+      until the game ended), and completing a room is an action the UI takes for the player in the same
+      input that engaged the third card - no frame shows a 3-engaged room waiting, which is exactly why
+      `death.toml` measures from inside `engage_card`.
+- [x] `TASKS.md` (a Phase 9 that points here) and the root `README.md`: the port listed beside the CLI
+      and web UIs, the shared fixtures named as the oracle, and the SNES gates beside the npm ones.
+- [x] `.prettierignore`, found the hard way: Prettier reads the **root** ignore file only, so
+      `npm run check` was formatting the vendored emulator's README and the generated `*.sym.map.json`
+      that `snes/.gitignore` already ignores. The new file says which of those are vendored and which
+      are generated.
+- [ ] `fmt` for the C (`clang-format` over `src` and `tests`), the one gate not grafted - Phase 4.
 
 ## Phase 8 - retire the donor
 
-- [ ] Nothing left in `snes-original/` that the merged port needs: `fixtures/cases.txt`,
-      `tools/gen_fixtures.mjs`, `tests/{unit_tests.c,fixture_runner.c,test.h}` (as cases and harness),
-      `tools/{mutants.tsv,mutate.sh}` - all grafted.
-- [ ] `git rm -r snes-original`, in one commit that says what came over and what was left behind.
+- [x] Everything the merged port needs is grafted, and verified as grafted: `fixtures/cases.txt` is
+      byte-identical to the donor's (sha256 `9b59f43f…`), `tools/gen_fixtures.mjs` is identical,
+      the donor's 39 unit cases are the bodies in `snes/test/test_rules.c` (48 cases) on its own
+      `test.h`, its `fixture_runner.c` is the shape of `snes/test/fixtures.c`, and its 89 mutants are
+      159 entries here with four documented as impossible to kill.
+- [x] `git rm -r snes-original` - 33 files, in one commit that names what came over and what was left
+      behind: `cart/` (the tile-mode cartridge shell), `art/tiles.txt` + `tools/tiles.mjs`, `snes.mk`,
+      `research/`, `TOOLCHAIN.md` (its governing findings are restated in `snes/README.md`), its
+      `README.md` and `Makefile`.
+- [x] Nothing references the donor: the only mentions left in the tree are the provenance notes in
+      `SNES_TASKS.md` and `snes/tools/mutants.tsv`, which are statements about where the list came from.
 
 ## Phase 9 - final verification
 
-- [ ] `npm run check` (typecheck, lint, format, tests) green, including `tests/snes-fixtures.test.ts`.
-- [ ] `make -C snes/test test` green: rules, UI, scenarios.
-- [ ] `snes/tools/mutate.sh`: 0 mutants survived.
-- [ ] `./snes/tools/snes.sh rom` and `... luna`: the ROM builds, its header validates, every manifest
-      passes (needs the SDK and the container runtime).
-- [ ] Play it: `playtest`/Mesen2, and confirm the screen is the one `snes/` drew before the merge.
+All of it run on this machine, 2026-12-08, after `snes-original/` was deleted:
+
+- [x] `npm run check` - typecheck, lint, format check, **187 tests passed** (the shared-scenario
+      TypeScript test among them).
+- [x] `make -C snes/test test` - rules **153 559**, UI **65 112**, scenarios **878** checks, 0 failures.
+- [x] `./snes/tools/mutate.sh` - **159 mutants: 159 killed, 0 survived, 0 unapplied**, source tree
+      byte-identical, 40 s.
+- [x] `./snes/tools/snes.sh rom` then `... luna` - the ROM builds under pinned PVSnesLib 4.8.0, and
+      `luna test snes/tests` says **5 passed, 0 failed, 0 skipped**.
+- [x] Played it, on the container-built ROM (romdev's snes9x, pad input scripted): START deals
+      `11c 12c 13s 4d` out of 40 cards, A on the 11 of clubs takes 11 - the HUD reads `HEALTH 9/20`,
+      the band draws the three cards the room has left, the engagement list shows `11C`, and the message
+      is "THE 11C HITS YOU FOR 11". The screen is the one `snes/` drew before the merge, in the
+      machine-checked sense: `boot`/`avoid`/`midroom`/`room`'s `fbhash`, OAM and VRAM blocks were
+      captured before the merge and pass against the merged ROM, so no pixel moved at the pinned frames.
+- [x] A playtest window is the one thing this machine will not do: SDL selects the `offscreen` video
+      driver (the server has no display), so `playtest` refuses with that reason. The frames and the
+      manifests above are the check; a window opened from a desktop session is the human's version.
+- [ ] One pre-existing UI nit kept exactly as the merge found it: a fight message spells a card as
+      "THE 3S HITS YOU FOR 3", where `3S` is meant to be the rank 3 of spades and reads as a suit. The
+      UI suite pins the message text, so this is a chosen string, not an accident - it is a wording
+      change for a pass over the screen text, not for this merge.
