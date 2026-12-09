@@ -1,0 +1,21 @@
+# Build outputs - except the ROM of record, which the gates measure and the docs quote by hash
+*.gg
+!scoundrel.gg
+# the toolchain's log, written beside the ROM it links
+*.gg.build.log
+*.o
+*.rel
+*.ihx
+*.lst
+*.map
+*.sym
+*.dbg
+
+# Editor
+.vscode/
+/.idea/
+*.swp
+.DS_Store
+
+# python caches from the art tools
+__pycache__/
