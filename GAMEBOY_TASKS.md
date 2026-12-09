@@ -412,6 +412,70 @@ was installed: romdev's WASM SDCC (sm83) and gambatte, as before.
 - Phase 7's "Playable game: Yes" is restored, on the row above: a scripted run reaches the end screen
   on the cartridge, and the end screen's numbers are the engine's.
 
+## Phase 10 — the card face at 16×16
+
+A player's report: "the suit icons are too hard to identify". A card's identity is its rank and its
+kind, and the kind — a suit, a weapon, a potion — was one 8×8 tile in a 40×40 face. On a DMG screen the
+silhouette is the only thing that tells a club from a spade, so the centre is the same shape at 2×. The
+toolchain did not change and nothing was installed.
+
+- [x] Draw the icons at 2×, from the same spec, and gate the shape. (Done: `scale2` doubles every pixel
+      of the 8×8 spec into four tiles — tl, tr, bl, br — at 20..43, for the four suits, the weapon and
+      the potion. `check_art.py` decodes the four tiles back into one 16×16 grid and compares its ink
+      with the small tile's, doubled, for all six: a bigger icon that is a _different_ shape is a new
+      silhouette to learn. Ink per suit: 132, 136, 100, 144 cells; all four distinct. The rules give
+      every suit a kind — hearts are potions, diamonds are weapons, spades and clubs are monsters — so
+      the room draws the club, spade, weapon and potion at 2×; the 16×16 heart and diamond are gated and
+      drawn by nothing today, and 116 of the 256 tiles are free.)
+- [x] Keep the hardware's one block honest. (Done: the icons are BG-only, below the glyph block, so they
+      cost no glyph slot, and the cursor at 12..15 stays the only tile a sprite draws. `ART OK: 140/256
+tiles with ink`, up from 114.)
+- [x] Close the face. (Done, and a defect found by looking: the face is four corners and two side tiles,
+      so its rank row and bottom row were open in the middle — four brackets with a rank floating in the
+      dungeon. The frame's top and bottom middle edge are tiles 44 and 45, and the suite reads them back.)
+- [x] Move the engaged ring off the icon. (Done: the ring sat in the centre, which is the icon's cell, so
+      a card the player has hit showed a mark over the shape that says what it is. It is at the face's
+      bottom right, and `test_an_engaged_card_keeps_its_icon` puts a room card on the engagement list —
+      the room's kept last card — and reads the icon's four cells and the mark back.)
+- [x] Measure the whole gate again on the new ROM. (Done. The manifest, `gb/README.md` and this record
+      carry the numbers below; the earlier phases' tables are their own runs, dated by their own hash.)
+
+### The record
+
+| Gate                                   | Result on the current ROM (`491c0e45…`, 32 768 bytes; unpatched link `41c79ae9…`, identical from two output paths)                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `make -C gb/test test`                 | rules **153 580**, screens **539** (the face's 16×16 centre read back as all four cells, the frame read back closed, an engaged card keeping its icon), scenarios **878**, engine sync **8 files** byte for byte                                                                                                                                                                                                                                       |
+| `node gb/tools/mutate.mjs`             | **159 mutants: 159 killed, 0 survived, 0 unapplied**; the tree unchanged by the run                                                                                                                                                                                                                                                                                                                                                                    |
+| `python3 gb/tools/check_art.py`        | `ART OK: 140/256 tiles with ink`, the six 16×16 icons each proved equal to their 8×8 spec doubled, all four suits distinct at 16×16, the frame's two middle edges, every sprite tile below 128, every literal drawable                                                                                                                                                                                                                                 |
+| `node gb/tools/gb_rom.mjs`             | manifest + **18** emulator checks, none `FAILING`, then `patch_title.mjs --check`: **ok**, header checksum `0x04`, global `0xb48e`. Pre-patch the link says: title `$FF`-padded, `$0147 0x03`, `$0149 0x02`, licensee `0xffff`, header checksum `0xf7` (not the sum), global `0xc88e`                                                                                                                                                                  |
+| the layout probe at `$D100`            | magic `0x5c4b`, `probe_size` **313**, state **75**, `game_status_t` **1**, `probe_addr` `$D100`, `map_addr` `$D300`, `game_addr` = `state_ptr` = **`$D800`**, `oam_src_addr` `$D000`; the DMA register reads **`$D0`** at the title, in the room **and** on the end screen (it reads `$FF` on a read taken before the port has run a frame, which is a measurement-timing fact, not a wedge)                                                           |
+| the calling-convention page at `$DC00` | `a` **4 660** (`0x1234`), `b` **222** (`0xDE`), `p` **`$D800`**, `done` **1**                                                                                                                                                                                                                                                                                                                                                                          |
+| the dealt room, measured               | seed **64 961**, health 20, deck 40, room 4, engaged 0, status 0, score 65 350 (−186), `deck_sum` **4 493** + `room_sum` **471** = **4 964** — and the state's own page, decoded at the probe's offsets, adds its 44 card bytes to **4 964** as well. Room `81 cb 84 07` = 1♠ 12♥ 6♠ 5♦. At the title, before a game exists, the page is power-up fill and the published numbers are 255s: the gate asserts the dealt numbers **after** START          |
+| the cards, drawn                       | four faces decoding cell for cell, each showing rank, corner suit and a **16×16** centre: 3♠, 5♦ carrying a weapon, 6♥ carrying a potion, 5♠. The frame is closed on all four sides, and the cursor box sits on the chosen card (OAM `56 8 12 0, 56 40 13 0, 88 8 14 0, 88 40 15 0`)                                                                                                                                                                   |
+| a scripted playthrough                 | 30 frames to settle, START held 12 and released 12, then A held 12 and released 12: **three presses to the end of a run** — health 20, 17, 4, 0; deck 40 throughout (no room completed); room 4, 3, 2, 1; engaged 1, 2, 3; status 0 until the last, then **2**; score −186. **Five presses** in the pass whose START landed ten frames later, so the shape is pinned, not one run's numbers: the seed is the frame the press lands on                  |
+| the end screen                         | `YOU WERE SLAIN`, `SCORE -186`, `HEALTH LEFT 0`, `MONSTERS LEFT 186`, `SEED -575`, the killer named — **`THE 6S HITS YOU / FOR 4`** — and `PRESS START`, with **0 cells** of map difference, **0 rows owed** and all four cursor Y bytes **0**. `frame({op:'verify'})` true at the title, in the room and here                                                                                                                                         |
+| the map the PPU draws                  | 0 cells at the room, the end screen and after 400 idle frames; the title needs the port's 17 frames (measured **129 cells** at 25 emulator frames after boot, 0 by frame 60). One row can stay queued with its bytes already in VRAM: 1 row owed with 0 cells is a queue, not a diff. Meters: `map_start_ly` 146, `map_end_mode` 1, and over 400 idle frames `paints` +0, `idle_frames` +400, `map_dropped` +0, `map_requeued` +0, `map_flush_bytes` 0 |
+| the widest line                        | **17** at the title, **20** in the room and at the end of the run, on a 20-column screen                                                                                                                                                                                                                                                                                                                                                               |
+| `frame({op:'timing'})`                 | 300 frames of a scripted run: **0.166 ms mean** of a 16.7 ms frame — 0.122 min, 0.154 p50, 0.247 p95, 0.258 p99, **0.512 max** — `contention.exclusive: true`, `noisy: false`, `gpuMs` "this gb core renders on the CPU"                                                                                                                                                                                                                               |
+| `frame({op:'flash'})`                  | 900 frames over the tap schedule (A, B, left, right, 6 down 6 up): `verdict:'ok'`, `checkOk:true`, **1** flash in a second (red 0), **1** field (red 0), no flicker, rise 0.562, motion **0.00054** at the **default** bound; its 8 Hz control fails as it must (0.0431 motion, 9 flashes a second, flicker 0.371 at 8.0 Hz)                                                                                                                           |
+
+### What this phase corrected in the record before it
+
+- The ROM hashes. Phase 9's `e7c3691e…` (patched) / `2deb87bd…` (link) are that build's numbers; this
+  build is `491c0e45…` / `41c79ae9…`, and the global header checksum moves with them, `0xa0c8` → `0xb48e`.
+- `ART OK: 114/256` is the set before the icons; the set is **140/256** now, and the sprite-tile rule
+  (every tile a sprite draws below 128) is unchanged because the 26 new tiles are BG-only.
+- The screens suite's count: 487 → 510 → **539**.
+- Phase 9's measured run — seed 361, ten presses, deck 40 → 31, score −202 → −170, room `42 08 c4 05` —
+  is that script's frame. It is **not** a regression baseline: the seed is the frame the START press
+  lands on, so ten frames of settling buys a different deck. The gate's claim is now the shape (a press
+  ends the run, health reaches 0, `status` 2, the killer is named on the panel) plus one named seed.
+- Two tool shapes that read as defects and are not, both in the manifest: **a screenshot taken with
+  `scale` above 1 does not decode** (`screen_text.mjs` reads pixels 1:1; the same frame decodes clean at
+  scale 1), and **a decoded `<n>` is a nearest-tile name, not the map byte** — the six 16×16 icons share
+  bitmaps, so a cell can name tile 25 where the map says tile 39 in a frame whose staged map equals VRAM
+  cell for cell. The map bytes are the truth; the decode is the picture.
+
 ## Known, and open
 
 - **A seed prints as a signed number.** The end screen draws `SEED -5585` where the title drew
@@ -429,6 +493,11 @@ was installed: romdev's WASM SDCC (sm83) and gambatte, as before.
   gate, and `TAKEN 0` matches the page, so the drawing is not known-broken; the numbers the emulator
   gate trusts are the offset ones. `state_attached` and `state_attached_byte` are published side by
   side so the disagreement stays visible.
+- **Two of the emulator tools' shapes read as defects.** A screenshot taken with `scale` above 1 decodes
+  as nothing, because `tools/screen_text.mjs` matches 8×8 cells 1:1 — the same frame decodes clean at
+  scale 1. And the six 16×16 centre icons share bitmaps (two matching source quadrants make two identical
+  tiles), so a decoded `<n>` names the nearest tile, not the map byte: measured, a cell names tile 25
+  where the map says tile 39, in a frame whose staged map equals VRAM cell for cell.
 - **The core's readback has shapes the gate is written around.** A map-page read taken mid-stream
   shows the rows on their way (17 to 77 cells), so the gate reads after the frames settle; a
   `breakpoint({on:'write'})` search steps the emulator from the current state, so a press has to be
