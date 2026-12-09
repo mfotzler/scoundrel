@@ -8,6 +8,16 @@ reports/
 # host binaries the SNES port's tests compile into (snes/test/Makefile)
 /build/
 
+# the SNES ROM build's intermediates in the shared engine: 816-tcc's .ps, 816-opt/constify's .asm,
+# wlalink's .obj. The port's build drops these beside its sources too (snes/src/ui/snes/ui.ps is one),
+# and in the container it writes them as root - so they are cleared by ./snes/tools/snes.sh clean,
+# which runs make clean where the files were made, not by a hand at the shell.
+common/src/game/*.ps
+common/src/game/*.asm
+common/src/game/*.asp
+common/src/game/*.obj
+common/src/game/*.dbg
+
 # what the cartridge gates measure into: screenshots, probe dumps, the ROM under test (gb/build,
 # gamegear/build) - regenerable from the tools, and the docs quote the numbers, not the bytes
 gb/build/

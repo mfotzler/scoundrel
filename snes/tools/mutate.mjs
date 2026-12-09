@@ -35,6 +35,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const snes = resolve(dirname(new URL(import.meta.url).pathname), '..');
+const repo = resolve(snes, '..');
 const argv = process.argv.slice(2);
 const checkOnly = argv.includes('--check');
 const only = argv.find((a) => a.startsWith('--only='))?.slice('--only='.length);
@@ -50,10 +51,17 @@ const perMutantSeconds = Number(process.env.MUTATE_TIMEOUT ?? 180);
 /** The tree the host tests build: the rules, the suites, the scenarios, and the art headers. */
 const PARTS = ['src', 'test', 'fixtures', 'assets'];
 
+/** The engine and the rules suite are one copy for all three ports (`common/`), so the gate's copy of
+ *  the tree mirrors the shared tree beside the port's: the test Makefile names it as `../../common`,
+ *  and a mutant of a rule now has to be caught by every port that compiles the one engine. */
+const SHARED = join(repo, 'common');
+const SHARED_PARTS = ['src', 'test', 'tools'];
+const ENGINE = 'src/game/';
+
 /** Every file under a directory, as paths relative to it. The SNES build drops generated .asm and .o
  *  files next to the sources, so a ROM build running alongside this gate must not count as the tree
  *  changing - the guard is about the rules, and it has to say so truthfully. */
-const GENERATED = /\.(asm|o|smd|map|sym|symfull|sfc)$/;
+const GENERATED = /\.(asm|o|ps|obj|smd|map|sym|symfull|sfc)$/;
 
 function walk(dir, prefix = '') {
   const found = [];
@@ -101,12 +109,22 @@ try {
   for (const part of PARTS) {
     cpSync(join(snes, part), join(tree, part), { recursive: true });
   }
+  for (const part of SHARED_PARTS) {
+    cpSync(join(SHARED, part), join(work, 'common', part), { recursive: true });
+  }
   // Pristine copies under the same path the list uses (src/...), so each mutant starts from the rules
   // as they are and no mutant is applied on top of the one before it.
   mkdirSync(pristine, { recursive: true });
   cpSync(join(snes, 'src'), join(pristine, 'src'), { recursive: true });
+  cpSync(join(SHARED, 'src'), join(pristine, 'common/src'), { recursive: true });
 
-  const before = digest(join(snes, 'src'));
+  /** A rule lives in the shared tree; a renderer lives in the port. The list's file column is the path
+   *  as the port names it, and this says where that path is in each copy of the tree. */
+  const home = (file, portRoot, sharedRoot) =>
+    file.startsWith(ENGINE) ? join(sharedRoot, file) : join(portRoot, file);
+  const digests = () => digest(join(snes, 'src')) + digest(join(SHARED, 'src'));
+
+  const before = digests();
 
   const mutants = readFileSync(join(snes, 'tools/mutants.tsv'), 'latin1')
     .split('\n')
@@ -128,7 +146,7 @@ try {
     }
     run++;
 
-    const source = join(pristine, file);
+    const source = home(file, pristine, join(pristine, 'common'));
     if (isFile(source) === false) {
       out(`  UNAPPLIED  ${name}: ${file} is not in the tree`);
       unapplied++;
@@ -151,10 +169,10 @@ try {
       continue;
     }
 
-    writeFileSync(join(tree, file), original.split(needle).join(replacement));
+    writeFileSync(home(file, tree, join(work, 'common')), original.split(needle).join(replacement));
 
     if (checkOnly) {
-      writeFileSync(join(tree, file), original);
+      writeFileSync(home(file, tree, join(work, 'common')), original);
       continue;
     }
 
@@ -173,10 +191,10 @@ try {
       results.push([name, true]);
     }
 
-    writeFileSync(join(tree, file), original);
+    writeFileSync(home(file, tree, join(work, 'common')), original);
   }
 
-  const after = digest(join(snes, 'src'));
+  const after = digests();
 
   if (report) {
     // One line per mutant, naming the gate this run asked: several runs into one file say which layer

@@ -6,31 +6,41 @@
 #   make rules-test    # the rules alone
 #   make ui-test       # the screens and what a button does, against the mock
 #   make fixture-test  # the shared scenarios, against these rules
-#   make sync-test     # gamegear/src/game is snes/src/game, byte for byte
+#   make sync-test     # no port owns a copy of the rules: one engine, three cartridges
 #   make mutation      # every wrong rule in snes/tools/mutants.tsv, through this gate
 #   make clean
 #
 # Three layers, the same three the SNES and Game Boy ports test, on the same engine: the rules, the
-# screens, and the scenarios all three are measured against. `sync-test` is what makes "one rules
-# module, three cartridges" a fact and not a hope.
+# screens, and the scenarios all three are measured against. The rules and the scenarios are one
+# module - `common/src/game` and `common/test`, compiled by every port (research/common-library/) -
+# so a rule fixed once is fixed on every cartridge, and there is no copy to keep in step. `sync-test`
+# is the ban that keeps it true: no port owns an engine file, and every port's build names the shared
+# tree.
 #
 # On SteamOS this runs in the container toolchain, like the other ports':
 #   ./gamegear/tools/gg.sh test
 
 CC ?= cc
+PYTHON ?= python3
 CFLAGS ?= -std=c99 -Wall -Wextra -Werror -O1
 
 # -I.. is the gamegear/ directory, so the sources name their own headers from the project root
-# ("src/game/game.h", "src/ui/gg/screen.h", "assets/art.h"), which is how the cartridge build
-# resolves them too.
-INCLUDES := -I.. -I../src/game -Imock
-ENGINE := ../src/game/cards.c ../src/game/deck.c ../src/game/game.c ../src/game/rng.c
+# ("src/ui/gg/screen.h", "assets/art.h"), and -I../../common is where "src/game/game.h" resolves now:
+# the shared engine. The sources name the engine exactly as they always did; only its home moved.
+# -I../../common/test is the shared suite's harness, which the port's own UI suite includes.
+COMMON := ../../common
+INCLUDES := -I.. -I../../common -I../../common/test -Imock
+ENGINE := $(COMMON)/src/game/cards.c $(COMMON)/src/game/deck.c $(COMMON)/src/game/game.c \
+          $(COMMON)/src/game/rng.c
+RULES := $(COMMON)/test/test_rules.c
+FIXTURE_RUNNER := $(COMMON)/test/fixtures.c
+TEST_H := $(COMMON)/test/test.h
 SCREENS := ../src/ui/gg/screen.c ../src/ui/gg/play.c
 # The tile set has one definition, in the cartridge too: art.h declares it, art.c defines it, because
 # a `static const` array in a header is a copy per translation unit and the SMS/GG address space has
 # no room for three copies of 8 192 bytes. See the note in tools/make_art.py.
 ART := ../assets/art.c
-HEADERS := $(wildcard ../src/game/*.h) $(wildcard ../src/ui/gg/*.h) $(wildcard ../assets/art.h)
+HEADERS := $(wildcard $(COMMON)/src/game/*.h) $(wildcard ../src/ui/gg/*.h) $(wildcard ../assets/art.h)
 FIXTURES := ../../snes/fixtures/cases.txt
 OUT := ../../build
 
@@ -62,16 +72,16 @@ fixture-test: $(OUT)/gg_fixtures $(FIXTURES)
 
 # One rules module, three cartridges.
 sync-test:
-	@node ../tools/engine_sync.mjs
+	@$(PYTHON) ../../common/tools/engine_sync.py
 
-$(OUT)/gg_rules_test: test_rules.c test.h $(ENGINE) $(HEADERS) | $(OUT)
-	$(CC) $(CFLAGS) $(INCLUDES) test_rules.c $(ENGINE) -o $@
+$(OUT)/gg_rules_test: $(RULES) $(TEST_H) $(ENGINE) $(HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) $(INCLUDES) $(RULES) $(ENGINE) -o $@
 
 $(OUT)/gg_ui_test: test_ui.c mock/gg_runtime.c mock/mock.h $(SCREENS) $(ART) $(ENGINE) $(HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) $(INCLUDES) test_ui.c mock/gg_runtime.c $(SCREENS) $(ART) $(ENGINE) -o $@
 
-$(OUT)/gg_fixtures: fixtures.c test.h $(ENGINE) $(HEADERS) | $(OUT)
-	$(CC) $(CFLAGS) $(INCLUDES) fixtures.c $(ENGINE) -o $@
+$(OUT)/gg_fixtures: $(FIXTURE_RUNNER) $(TEST_H) $(ENGINE) $(HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) $(INCLUDES) $(FIXTURE_RUNNER) $(ENGINE) -o $@
 
 # Every wrong rule in snes/tools/mutants.tsv, applied one at a time to a copy of the tree, has to
 # fail the gate. MUTATE_GATE names one layer when the point is to find out which layer sees what.

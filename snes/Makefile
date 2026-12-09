@@ -2,6 +2,12 @@ ifeq ($(strip $(PVSNESLIB_HOME)),)
 $(error "Please create an environment variable PVSNESLIB_HOME by following this guide: https://github.com/alekmaul/pvsneslib/wiki/Installation")
 endif
 
+# The rules are one copy for all three cartridges: `../common/src/game` (research/common-library/).
+# PVSnesLib's snes_rules globs one `SRC` directory three levels deep, and the glob is a string
+# concatenation: a list there expands to `src ../common/src/game/*.c`, whose first word is the bare
+# `src` - it matches the directory, and the port's own `src/ui/snes/*.c` drops out of the build. (The
+# link then failed on a `linkfile` containing the word `src`, which is the shape of the evidence.)
+# So `SRC` stays one directory and the shared sources are appended below, where snes_rules has run.
 export ROMNAME := scoundrel
 export ROMTITLE := SCOUNDREL
 
@@ -10,6 +16,31 @@ export ROMTITLE := SCOUNDREL
 export FASTROM := 1
 
 include ${PVSNESLIB_HOME}/devkitsnes/snes_rules
+
+# snes_rules' own `-I` is the port's directory, which is where `#include "assets/art.h"` resolves.
+# The engine moved out of the port, so the shared tree gets the same treatment: the UI's
+# `#include "src/game/game.h"` and the engine's own bare `#include "cards.h"` both resolve from there.
+COMMON_SRC := ../common/src/game
+CFLAGS += -I../common
+
+# The shared engine, added where snes_rules has finished globbing. Two things have to be said, because
+# the SDK's rules are read before ours:
+#
+#   `CFILES` is prepended, not appended. Its glob of `src/*/*.c` used to yield the four engine files
+#   first and `src/*/*/*.c` the port's UI after, so the shared files go in front to keep `$(OFILES)` -
+#   the order the linker reads, and so the byte layout of the cartridge - exactly as it was.
+#
+#   `OFILES` is recomputed, and the link is told about it. snes_rules' `%.sfc: $(OFILES)` was expanded
+#   at the include, when the shared sources had no name yet, so the link's prerequisites were the
+#   port's objects alone: the shared `.obj` files were in the generated `linkfile`, and make never
+#   built them. That is the failure this closes - `LOAD_FILE_DATA: Could not open file
+#   "../common/src/game/cards.obj"`, with the port's own objects linked from the last build.
+#
+# The `.ps`, the optimized `.asm` and the `.obj` land beside the shared sources, and `make clean`
+# deletes them from there: they are in `$(OFILES)`, which is what `cleanBuildRes` removes.
+CFILES := $(wildcard $(COMMON_SRC)/*.c) $(CFILES)
+export OFILES := $(BINFILES:.bin=.obj) $(CFILES:.c=.obj) $(SFILES:.asm=.obj)
+$(ROMNAME).sfc: $(OFILES)
 
 .PHONY: all clean test fmt fmt-check bitmaps
 
@@ -20,7 +51,9 @@ all: bitmaps $(ROMNAME).sfc
 # compiler, so it belongs in the toolchain image (tools/Containerfile); where it is absent the
 # target says so and fails, which is the first port's shape for this rule.
 CLANG_FORMAT ?= clang-format
-C_SOURCES := $(wildcard src/game/*.c src/game/*.h src/ui/snes/*.c src/ui/snes/*.h) \
+C_SOURCES := $(wildcard ../common/src/game/*.c ../common/src/game/*.h) \
+             $(wildcard src/ui/snes/*.c src/ui/snes/*.h) \
+             $(wildcard ../common/test/*.c ../common/test/*.h) \
              $(wildcard test/*.c test/*.h test/mock/*.c test/mock/*.h)
 
 fmt:
@@ -38,7 +71,8 @@ fmt-check:
 # chain starts at the .ps, so the headers are prerequisites there. (The depth
 # matches the SDK's own source wildcards: our headers sit at one, two and three
 # directories down - src/game/game.h and src/ui/snes/ui.h are not the same shape.)
-HEADERS := $(wildcard src/*.h) $(wildcard src/*/*.h) $(wildcard src/*/*/*.h) assets/art.h assets/wall.h
+HEADERS := $(wildcard src/*.h) $(wildcard src/*/*.h) $(wildcard src/*/*/*.h) assets/art.h assets/wall.h \
+           $(wildcard ../common/src/game/*.h)
 $(CFILES:.c=.ps): $(HEADERS)
 
 # Card art: tools/make_art.py draws every tile in code and writes the SNES

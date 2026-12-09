@@ -29,9 +29,13 @@ SNES="$ROOT/snes"
 # difference is SELinux: podman needs the volume labelled :Z, docker has no such
 # label, so the mount spec is built here rather than written out at each call.
 RUNTIME=${RUNTIME:-$(command -v podman >/dev/null && echo podman || echo docker)}
+# The mount is the repository root, not snes/: the engine is one copy in common/src/game, and both
+# the ROM build and the host suite compile it (research/common-library/). So the workdir says which
+# port is being built - /src/snes for the ROM, /src/snes/test for the suite - while the tree the
+# compiler sees is the whole project.
 case "$RUNTIME" in
-    podman) MOUNT_VOL="$SNES:/src:Z" ;;
-    docker) MOUNT_VOL="$SNES:/src" ;;
+    podman) MOUNT_VOL="$ROOT:/src:Z" ;;
+    docker) MOUNT_VOL="$ROOT:/src" ;;
     *) echo "RUNTIME=$RUNTIME: need podman or docker"; exit 1 ;;
 esac
 SDK_VOL="$SDK:/opt/pvsneslib"
@@ -44,10 +48,10 @@ in_container() {
     shift
     if [ "$wd" = src ]; then
         [ -d "$SDK" ] || { echo "PVSnesLib not found at $SDK — set PVSNESLIB_HOME"; exit 1; }
-        "$RUNTIME" run --rm -v "$MOUNT_VOL" -v "$SDK_VOL" -w /src \
+        "$RUNTIME" run --rm -v "$MOUNT_VOL" -v "$SDK_VOL" -w /src/snes \
             -e PVSNESLIB_HOME=/opt/pvsneslib "$IMAGE" "$@"
     else
-        "$RUNTIME" run --rm -v "$MOUNT_VOL" -w /src/test "$IMAGE" "$@"
+        "$RUNTIME" run --rm -v "$MOUNT_VOL" -w /src/snes/test "$IMAGE" "$@"
     fi
 }
 

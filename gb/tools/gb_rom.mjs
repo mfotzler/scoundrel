@@ -60,15 +60,24 @@ const HEADERS = {
   'art.h': 'assets',
 };
 
+/** The engine is one copy for all three ports: `common/src/game`. The rules are the game, and a bug
+ *  fixed in the rules has to be fixed once (research/common-library/). The keys below stay
+ *  `src/game/x.c`, so the translation units are named exactly as they always were and only their
+ *  home moves; the port's own tree is the root, and an engine entry resolves against the shared one.
+ *  (`snes/src/game` is still the SNES port's copy, until that port's container mount is widened -
+ *  research/common-library/02-constraints.md §2.5.) */
+const ENGINE = 'src/game';
+const home = (rel) => (rel.startsWith(`${ENGINE}/`) ? join(root, 'common', rel) : join(gb, rel));
+
 const build = {
   output: 'rom',
   platform: 'gb',
   language: 'c',
-  sourcesPaths: Object.fromEntries(SOURCES.map((s) => [s, join(gb, s)])),
+  sourcesPaths: Object.fromEntries(SOURCES.map((s) => [s, home(s)])),
   includePaths: (() => {
     const paths = {};
     for (const [name, dir] of Object.entries(HEADERS)) {
-      const file = join(gb, dir, name);
+      const file = dir === ENGINE ? join(root, 'common', ENGINE, name) : join(gb, dir, name);
       paths[dir === '.' ? name : `${dir}/${name}`] = file;
       paths[name] = file;
     }

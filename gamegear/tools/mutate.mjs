@@ -52,6 +52,13 @@ const perMutantSeconds = Number(process.env.MUTATE_TIMEOUT ?? 240);
 /** The tree the host tests build: the rules, the suites, the art, and the tools they call. */
 const PARTS = ['src', 'test', 'assets', 'tools'];
 
+/** The engine and the suites are one copy for all three ports (`common/`), so the gate's copy of the
+ *  tree mirrors the shared tree beside the port's: the test Makefile names it as `../../common`, and
+ *  a mutant of a rule now has to be caught by every port that compiles the one engine. */
+const SHARED = join(repo, 'common');
+const SHARED_PARTS = ['src', 'test', 'tools'];
+const ENGINE = 'src/game/';
+
 /** Not part of the tree's contract: a ROM build drops artifacts next to the sources. */
 const GENERATED =
   /\.(gg|sms|gb|ihx|map|sym|lst|o|rel|asm|adb|lk|mem|nmf|rst|vo|vhi|vasm|vaabs|vmod|vvar|vdbg)$/;
@@ -100,14 +107,24 @@ try {
   for (const part of PARTS) {
     cpSync(join(gg, part), join(tree, part), { recursive: true });
   }
+  for (const part of SHARED_PARTS) {
+    cpSync(join(SHARED, part), join(work, 'common', part), { recursive: true });
+  }
   // The scenarios, where the test Makefile looks for them relative to the copy of gamegear/.
   mkdirSync(join(work, 'snes/fixtures'), { recursive: true });
   cpSync(join(repo, 'snes/fixtures/cases.txt'), join(work, 'snes/fixtures/cases.txt'));
 
   mkdirSync(pristine, { recursive: true });
   cpSync(join(gg, 'src'), join(pristine, 'src'), { recursive: true });
+  cpSync(join(SHARED, 'src'), join(pristine, 'common/src'), { recursive: true });
 
-  const before = digest(join(gg, 'src'));
+  /** A rule lives in the shared tree; a renderer lives in the port. The list's file column is the
+   *  path as the port names it, and this says where that path is in each copy of the tree. */
+  const home = (file, portRoot, sharedRoot) =>
+    file.startsWith(ENGINE) ? join(sharedRoot, file) : join(portRoot, file);
+  const digests = () => digest(join(gg, 'src')) + digest(join(SHARED, 'src'));
+
+  const before = digests();
 
   const mutants = readFileSync(list, 'latin1')
     .split('\n')
@@ -129,7 +146,7 @@ try {
     }
     run++;
 
-    const source = join(pristine, file);
+    const source = home(file, pristine, join(pristine, 'common'));
     if (isFile(source) === false) {
       out(`  UNAPPLIED  ${name}: ${file} is not in the tree`);
       unapplied++;
@@ -149,10 +166,10 @@ try {
       continue;
     }
 
-    writeFileSync(join(tree, file), original.split(needle).join(replacement));
+    writeFileSync(home(file, tree, join(work, 'common')), original.split(needle).join(replacement));
 
     if (checkOnly) {
-      writeFileSync(join(tree, file), original);
+      writeFileSync(home(file, tree, join(work, 'common')), original);
       continue;
     }
 
@@ -171,10 +188,10 @@ try {
       results.push([name, true]);
     }
 
-    writeFileSync(join(tree, file), original);
+    writeFileSync(home(file, tree, join(work, 'common')), original);
   }
 
-  const after = digest(join(gg, 'src'));
+  const after = digests();
 
   if (report) {
     const lines = results.map(
