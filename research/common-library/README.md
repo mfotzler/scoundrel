@@ -37,16 +37,16 @@ working tree that also held untracked build output. The redundant line count is 
 Phases 2 and 3 — one engine, one rules suite, one fixture runner, one mutation list — are in the tree
 now. `census.py`'s section 5 prints the state, and `make sync-test` in every port is the gate:
 
-| What               | Measured after the move                                                                                                                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The engine         | `common/src/game`, 8 files, 552 lines, sha256 `8e284c72dc8498b4…` — one copy, compiled by 65816, sm83 and z80                                                                                                                                |
-| The ABI header     | `scoundrel_abi.h`, the tree's 9th shared file (817 lines in all, sha256 `848312bf9208f9a4…`): 42 asserts, 22 compiled by the SNES build and 27 by each handheld, and both offset lists                                                       |
-| The gates on it    | `snes/tools/abi_probe.sh` (816-tcc's widths, from its `.ps`), `gg_probe.mjs` (the cartridge's 14 offsets vs the header: 14 of 14, exit 1 on a mismatch), `snes/tools/manifest_offsets.py` (the luna manifests: 37 keys, 12 reads, all named) |
-| The rules suite    | `common/test`, 3 files, 2 084 lines (`test_rules.c` 1 340, `fixtures.c` 671, `test.h` 73), sha256 `857b5b481de4a722`                                                                                                                         |
-| The cartridges     | `ae5cb00a4f0d8f54…` `.sfc` 262 144 B, built clean in the container; `28a695bb…` `.gb`, `1af2676e…` `.gg` — all three `cmp`-identical to the baseline                                                                                         |
-| The suites         | rules 153 580 × 3, fixtures 878 × 3, UI 65 112 (SNES) / 624 (GB) / 3 221 (GG), sync ban × 3                                                                                                                                                  |
-| The mutation gates | 159 mutants, **159 killed** in each of the three ports, over one engine file                                                                                                                                                                 |
-| Deleted            | 22 files of engine and suite copies, 5 272 redundant lines, and the two `engine_sync.mjs` comparison scripts (61 and 65 lines) — replaced by one 134-line ban                                                                                |
+| What               | Measured after the move                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The engine         | `common/src/game`, 8 files, 552 lines, sha256 `8e284c72dc8498b4…` — one copy, compiled by 65816, sm83 and z80                                                                                                                                                                                                                                                                                                                                 |
+| The ABI header     | `scoundrel_abi.h`, the tree's 9th shared file (817 lines in all, sha256 `848312bf9208f9a4…`): 42 asserts, 22 compiled by the SNES build and 27 by each handheld, and both offset lists                                                                                                                                                                                                                                                        |
+| The gates on it    | `snes/tools/abi_probe.sh` (816-tcc's widths, from its `.ps`), `gg_probe.mjs` (the cartridge's 14 offsets vs the header: 14 of 14, exit 1 on a mismatch), `snes/tools/manifest_offsets.py` (the luna manifests: 37 keys, 12 reads, all named)                                                                                                                                                                                                  |
+| The rules suite    | `common/test`, 3 files, 2 084 lines (`test_rules.c` 1 340, `fixtures.c` 671, `test.h` 73), sha256 `857b5b481de4a722`                                                                                                                                                                                                                                                                                                                          |
+| The cartridges     | `ae5cb00a4f0d8f54…` `.sfc` 262 144 B, built clean in the container; `28a695bb…` `.gb`, `1af2676e…` `.gg` — all three `cmp`-identical to the baseline. **Dated 2026-12-09:** branch `gb-seed-print` moves the Game Boy's cart to `bd0f4c7b1a10297e…`, because its signed seed print is a defect and a fix moves bytes; the pre-fix commit rebuilt in a worktree reproduces `28a695bb…` exactly, and the SNES and Game Gear carts are unchanged |
+| The suites         | rules 153 580 × 3, fixtures 878 × 3, UI 65 112 (SNES) / 624 (GB) / 3 221 (GG), sync ban × 3                                                                                                                                                                                                                                                                                                                                                   |
+| The mutation gates | 159 mutants, **159 killed** in each of the three ports, over one engine file                                                                                                                                                                                                                                                                                                                                                                  |
+| Deleted            | 22 files of engine and suite copies, 5 272 redundant lines, and the two `engine_sync.mjs` comparison scripts (61 and 65 lines) — replaced by one 134-line ban                                                                                                                                                                                                                                                                                 |
 
 Three findings came out of doing it, and each is now written where it bit:
 
@@ -87,11 +87,17 @@ byte of the cartridge, and "nothing changed" is a hash, not a promise.
 
 ## What the duplication costs, measured this week
 
-- **The seed defect exists twice.** `gamegear/src/ui/gg/screen.c` printed `SEED -31003` and was fixed
-  to `SEED 2197328771` (commit `7923fec`). The identical defect is **still in the cartridge you can
-  ship today**: `gb/src/ui/gb/screen.c:79` `static uint16_t shown_seed;` and lines 627 and 696 print
-  it through `(int16_t)`. One kernel, one fix. As it stands the fix is priced twice, and the second
-  copy has no owner watching it.
+- **The seed defect existed twice, and the two copies were fixed two months and one commit apart.**
+  `gamegear/src/ui/gg/screen.c` printed `SEED -31003` and was fixed to `SEED 2197328771`
+  (commit `7923fec`). The identical chain — `gb/src/ui/gb/screen.c:79` `static uint16_t shown_seed;`,
+  printed at 627 and 696 through `(int16_t)` — **shipped in the Game Boy cartridge until 2026-12-09**:
+  measured on the cart, the end panel said `SEED -575` for a run dealt from 4 055 629 249, and its
+  suite's check was the label (`line_has(9u, "SEED")`), which `-575` satisfies. Fixed with the Game
+  Gear's `sb_uint`, on its own branch (`gb-seed-print`), with the Game Boy's suite asserting digits
+  (629 checks, up from 624) and a two-cart A/B as its gate: same script, same run, three presses,
+  health 17, 4, 0, score −186, killer `6S` on both carts, `SEED -575` on the pre-fix cart against
+  `SEED 4055629249` on the fixed one. One kernel, one fix — and the price of two copies is what the
+  second cart paid in the meantime.
 - **The 159-mutant gate ran three times, because the engine existed three times** — 477 mutant
   compiles per full sweep — on a list that was already shared by reference (both handheld gates read
   `snes/tools/mutants.tsv`, their `mutate.mjs` line 49, with the comment "The list is the SNES port's

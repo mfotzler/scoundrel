@@ -87,8 +87,10 @@ screen_t screen_current(void);
 uint8_t screen_result(void);      /* GAME_WON / GAME_LOST once the game is over */
 
 /* Switch screens and paint the new one from `state`. The screens never keep a copy of the state:
- * the caller hands it in, every time, which is what keeps a screen from showing a stale room. */
-void screen_show(screen_t which, const game_state_t *state, uint16_t seed);
+ * the caller hands it in, every time, which is what keeps a screen from showing a stale room.
+ * `seed` is the engine's full `uint32_t`: the title and the game-over panel print it as the unsigned
+ * bit pattern a run is asked for again by, not a truncated, signed number. */
+void screen_show(screen_t which, const game_state_t *state, uint32_t seed);
 
 /* Paint the state's numbers, cards, weapon, engagement list and message. Returns 1 when
  * something the screens show moved and the map was rewritten, 0 when nothing did (the frame is

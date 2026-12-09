@@ -28,10 +28,16 @@ compilers that ship the cartridges. Phase 3 (the fixture oracle's home) is cheap
 changes two cartridges. Recommendation: land 0 and 3 next, look at the tree, then decide 5 with the
 kernel's API sketched on paper first (§3.3's `uichw_*` list is the sketch).
 
-**5. The Game Boy's signed seed, today.** `gb/src/ui/gb/screen.c:79,627,696` — a live defect in a
-shipped ROM, found on the Game Gear and fixed there. It is one small commit with its own suite checks
-(the five the Game Gear got). It does not need this refactor; the refactor makes it impossible to
-reintroduce. **Recommendation: fix it now, on its own branch, and re-measure the Game Boy ROM.**
+**5. The Game Boy's signed seed, today.** **Done 2026-12-09 on branch `gb-seed-print`.**
+`gb/src/ui/gb/screen.c:79,627,696` was the defect this folder cites as its price: fixed in the Game
+Gear's spelling (`sb_uint`, `uint32_t` through `screen_show`/`seed_shown`), with the digits asserted
+(629 checks, up from 624; the old formatter put back at one site fails 2 of them), the stale
+"the title shows the seed's low 16 bits" comments on both handhelds corrected, and the ROM
+re-measured: the same script on the pre-fix and fixed carts, the same run, `SEED -575` against
+`SEED 4055629249`, `bd0f4c7b…` in place of `28a695bb…`, with the pre-fix commit rebuilding to
+`28a695bb…` exactly. The refactor is still what makes it un-reintroducible: the two formatters live in
+the 8-bit kernel phase 5 moves, and `sizeof(uint32_t) == 4` is asserted on all three cartridge
+compilers.
 
 **6. Moving the fixture oracle.** `snes/fixtures/cases.txt` → `common/fixtures/cases.txt` touches more
 files than it should: `tests/snes-fixtures.test.ts:28`, three test Makefiles, two port manifests, two

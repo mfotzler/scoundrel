@@ -95,6 +95,21 @@ static void test_title_shows_the_seed(void)
     CHECK(line_has(9u, "SEED"));
     CHECK(line_has(12u, "HEARTS"));
     CHECK(line_has(14u, "HURT"));
+    /* The **digits**, not only the label. The seed is the engine's `uint32_t` - a bit pattern the
+       shuffle is a function of - and these two lines are the only places a player ever reads it, so
+       the number has to be the number. The chain narrowed it to 16 bits and printed it through the
+       signed formatter, and this port's cartridge was measured doing it: a run dealt from seed
+       64 961 printed `SEED -575` on the end screen (gb/README.md:83), and the Game Gear's cart
+       printed `SEED -31003` for a seed whose low 16 bits are 0x869D. A seed has no sign, and nobody
+       can ask for -575.
+
+       A check on the label alone is what let that through: it passed on `-575`. */
+    screen_show(SCREEN_TITLE, &state, 60000u);
+    CHECK(line_has(9u, "SEED 60000"));
+    screen_show(SCREEN_TITLE, &state, 4294967295u);
+    CHECK(line_has(9u, "SEED 4294967295"));
+    screen_show(SCREEN_TITLE, &state, 12345u);
+    CHECK(line_has(9u, "SEED 12345"));
 }
 
 static void test_start_enters_the_room(void)
@@ -235,6 +250,14 @@ static void test_fighting_everything_ends_a_run(void)
     CHECK_EQ(SCREEN_GAME_OVER, screen_current());
     CHECK(line_has(4u, "SLAIN") || line_has(4u, "ESCAPED"));
     CHECK(line_has(16u, "PRESS START"));
+    /* The two numbers on this panel, and the difference between them. The **score** is a signed
+       quantity, so a run that ends in the red prints its `-`; the **seed** is a bit pattern, so it
+       prints no sign at all. This port's cartridge was measured printing both on this panel —
+       `SCORE -186` and `SEED -575` for a run dealt from 64 961 (gb/README.md:83) — and only one of
+       those two was right. Both checks are here because one formatter served both numbers, and the
+       one that was wrong was the seed. */
+    CHECK(line_has(7u, "SCORE -"));
+    CHECK(!line_has(11u, "-"));
     CHECK_EQ(0u, screen_line_overflow());
 }
 

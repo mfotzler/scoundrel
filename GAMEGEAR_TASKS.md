@@ -586,3 +586,56 @@ ABI — is the phase that closes the class. It landed, and it found a divergence
       time and that cart is byte-identical to the one whose numbers were recorded; the gap is a script,
       and `gamegear/tools/gg_probe.mjs` is the model. And the seed print itself — the formatter that
       narrowed the width — is in the 8-bit kernel, which is phase 5's to move and fix.
+
+## Phase 17 — the seed on the Game Boy's panel is the seed its run was dealt from
+
+Phase 16 pinned the widths; the defect those widths describe was still on one cartridge. The seed
+print was copied with the screens when the engine was copied, and only the Game Gear's copy got fixed:
+the Game Boy's `shown_seed` was a `uint16_t` printed through the screens' **signed** formatter, so a
+run dealt from 4 055 629 249 printed `SEED -575` on the end panel. Its suite's check was
+`line_has(9u, "SEED")` — the label, which `-575` satisfies. On branch `gb-seed-print`, measured on the
+cartridge before and after.
+
+- [x] The fix, in the Game Gear's spelling: `gb/src/ui/gb/screen.c`'s `shown_seed`, `play.c`'s
+      `seed_shown`, `screen_show`'s parameter and `play_seed()` are `uint32_t`, and a `sb_uint` prints
+      the seed with no sign. `sb_num` keeps its `-` for the numbers that are quantities (score, health,
+      damage). Stale prose went with it: both handhelds' `seed_of` comments said "the title shows the
+      seed's low 16 bits", which stopped being true when the Game Gear was fixed.
+- [x] The suite pins **digits** now, as the Game Gear's does: `SEED 60000`, `SEED 4294967295`,
+      `SEED 12345` on the title, and on the end panel a signed `SCORE -` beside a seed line with **no**
+      `-`. **629 checks, up from 624**; rules 153 580 and fixtures 878 unchanged. Teeth, measured by
+      putting the old formatter back at the title line: `2 of 629 checks failed`,
+      `line_has(9u, "SEED 60000")` and `line_has(9u, "SEED 4294967295")` — and the build fails
+      outright (`-Werror=unused-function`) when both sites go back, which is its own guard.
+- [x] **The bytes move, and that is a fix, not a phase.** `gb/scoundrel.gb` is
+      `bd0f4c7b1a10297e…` (32 768 B, global checksum `0xcd3b`; the header checksum `0x04` covers only
+      $0134..$014C and did not move). The pre-fix commit rebuilt in a worktree reproduces
+      `28a695bb4b97d2df…` byte for byte, so the new hash is the change and not the toolchain. The Game
+      Gear's cart is **unchanged** (`1af2676e…`, comment-only edits) and its suite is 3 221; both
+      handheld mutation gates still kill **159 of 159**.
+- [x] The gate is an A/B, because one screenshot proves nothing here: the same script on both carts —
+      START pressed on the port's frame 7, so the game is dealt at frame 8, `seed_of(8)` =
+      4 055 629 249, whose low 16 bits are 64 961, the number the probe page publishes (its entries are
+      16-bit). The run is identical on both — three presses, health 17, 4, 0, room 3, 2, 1, engaged
+      1, 2, 3, `status` 2, score 65 350 (−186), deck_sum 4 493, room_sum 7, killer `6S`,
+      `verified:true`, the decoded panel with 0 unmatched cells — and the panels differ exactly where
+      the defect was: `SCORE -186` + `SEED -575` on the old cart, `SCORE -186` + `SEED 4055629249` on
+      the new one. Under 32 768 the two agree (the title's 12 345), which is why the title never looked
+      wrong. New gate check: **"the seed on the panel is the seed the run was dealt from"**, and
+      `gb/tools/gb_rom.mjs` now lists **20** checks.
+- [x] The rest of the Game Boy gate, re-measured on the fixed cart: probe `0x5C4B` / 313 / 75 / 1,
+      probe `$D100`, staged OAM `$D000`, map `$D300`, state `$D800` = the published pointer, the 14
+      state offsets `0,1,2,15,16,20,21,65,66,67,69,70,71,74`, `map_dropped` 0 and `map_requeued` 0; the
+      room's cursor box at y 56/88, x 8/40, tiles 12..15 and hidden on the end screen
+      (`0 8 12 0 …`); title text unchanged with `SEED 12345` and `widest` 17, room 20, end 20 — the
+      15-cell seed line pushed nothing off; 400 idle frames with `paints` 2 → 2 and
+      `map_flush_bytes` 0; a frame 0.162 ms mean of 16.7 (min 0.123, p95 0.180, max 0.443), exclusive
+      and quiet; `frame({op:'flash'})` over 900 playing frames `verdict:'ok'`, `checkOk:true`, control
+      failing as it must, 0 flashes, 0 fields, no flicker. Two honest notes: the VRAM-vs-staged-map
+      comparison over a **32×18** window reads 216 cells of difference (the 12 columns right of the
+      20-column screen) on the fixed cart **and** on the pre-fix cart at every mark, so the recorded
+      0-cell claim belongs to a narrower window than the one I measured; and the calltest page's `a`
+      4 660 and `b` 222 re-read as recorded, while my reading of its `p`/`done` fields did not land, so
+      that check is not re-claimed here.
+- [x] Open, unchanged by this phase: the Game Boy still has no probe **decoder** script (phase 16's
+      gap), and the shared 8-bit kernel — the string buffer that holds both formatters — is phase 5.

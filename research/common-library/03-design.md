@@ -94,7 +94,11 @@ leaves, and it is a decoder script, not an assertion.
 
 What phase 0 does **not** touch is the seed print itself. The width that shipped `SEED -31003` is now
 asserted on every cartridge compiler (`sizeof(uint32_t) == 4`), and a formatter that narrows it is the
-defect — which lives in the 8-bit kernel's string buffer, and is phase 5's to close.
+defect — which lives in the 8-bit kernel's string buffer, and is phase 5's to close. **The Game Boy's
+copy of that formatter was fixed two days later, outside this migration** (branch `gb-seed-print`,
+2026-12-09: `sb_uint`, and the cart measured printing `SEED 4055629249` where the pre-fix cart printed
+`SEED -575`), so what is left for phase 5 is one kernel with **one** pair of formatters over both
+handhelds, not two pairs that can drift again.
 
 ## 3.3 The kernel, and its seam
 

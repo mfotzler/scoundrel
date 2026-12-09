@@ -23,7 +23,7 @@
 static game_state_t *gs_host;
 #endif
 static uint16_t frame;
-static uint16_t seed_shown;
+static uint32_t seed_shown;
 static uint8_t weapon_mode;
 static uint8_t prev_pad;
 
@@ -103,8 +103,9 @@ static void say_hit(uint8_t card, uint8_t damage)
 
 /* The seed: the frame counter, as the SNES port does it. A Game Boy has no clock and no battery,
  * so a game started at the same moment of boot deals the same room on the same cart - which is
- * what makes a scripted playthrough and a ROM test reproducible. The title shows the seed's low
- * 16 bits, and gb/tools/seed_probe.c names the room a seed deals. */
+ * what makes a scripted playthrough and a ROM test reproducible. The title shows the whole 32-bit
+ * seed - the number a run is asked for again by - and gb/tools/seed_probe.c names the room a seed
+ * deals. */
 static uint32_t seed_of(uint16_t at_frame)
 {
     return (uint32_t)at_frame * 2654435761u + 12345u;
@@ -113,7 +114,7 @@ static uint32_t seed_of(uint16_t at_frame)
 static void new_game(void)
 {
     uint32_t seed = seed_of(frame);
-    seed_shown = (uint16_t)seed;
+    seed_shown = seed;
     create_game(GS, seed);
     weapon_mode = 0;
     screen_weapon_mode(0);
@@ -259,7 +260,7 @@ void play_boot(game_state_t *state)
     display_init(PAL_GREYS, PAL_CURSOR);
     screen_init(art_tiles, (uint16_t)sizeof(art_tiles));
     display_on();
-    seed_shown = (uint16_t)seed_of(0);
+    seed_shown = seed_of(0);
     screen_show(SCREEN_TITLE, GS, seed_shown);
 }
 
@@ -332,6 +333,6 @@ void play_frame(void)
 }
 
 game_state_t *play_state(void) { return GS; }
-uint16_t play_seed(void) { return seed_shown; }
+uint32_t play_seed(void) { return seed_shown; }
 uint16_t play_frames(void) { return frame; }
 uint8_t play_weapon_mode(void) { return weapon_mode; }

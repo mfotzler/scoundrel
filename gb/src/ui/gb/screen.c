@@ -76,7 +76,7 @@ static screen_t g_screen = SCREEN_TITLE;
 static uint8_t g_result;
 static uint8_t cursor;
 static uint8_t weapon_mode;
-static uint16_t shown_seed;
+static uint32_t shown_seed;
 static uint8_t map_dirty;
 
 /* what a frame cost, and the widest line the screens ever drew - the suite asserts on these */
@@ -298,6 +298,31 @@ static void sb_num(sb_t *sb, int16_t value)
         digits[n++] = (char)('0' + (magnitude % 10u));
         magnitude = (uint16_t)(magnitude / 10u);
     } while (n < sizeof(digits) && magnitude);
+    while (n) {
+        sb_ch(sb, digits[--n]);
+    }
+}
+
+/* An unsigned number, for the one number on the screens that is not a quantity: the **seed**.
+   `sb_num` is signed because the score, the health and the damage are signed, and a seed is none of
+   those: it is the engine's `uint32_t`, a bit pattern the shuffle is a function of, and the panel's
+   job is to let a run be asked for again.
+
+   The first version printed the seed through `sb_num` after truncating it to 16 bits, and the
+   cartridge was measured doing it: a run dealt from a seed whose low 16 bits are 0x869D printed
+   `SEED -31003`. A seed has no sign, and a player cannot ask for -31003. The suite pins both
+   halves: the seed prints unsigned over the full width, and the score keeps its `-`.
+
+   The Game Gear's screens had the same defect and were fixed first; this is that fix, the same
+   spelling, so the two handhelds say the same number for the same run. */
+static void sb_uint(sb_t *sb, uint32_t value)
+{
+    char digits[10];
+    uint8_t n = 0;
+    do {
+        digits[n++] = (char)('0' + (value % 10u));
+        value = value / 10u;
+    } while (n < sizeof(digits) && value);
     while (n) {
         sb_ch(sb, digits[--n]);
     }
@@ -624,7 +649,7 @@ static void paint_title(void)
     draw_center(7u, "A CARD CRAWL");
     sb_init(&sb, line, sizeof(line));
     sb_str(&sb, "SEED ");
-    sb_num(&sb, (int16_t)shown_seed);
+    sb_uint(&sb, shown_seed);
     draw_center(9u, line);
     draw_center(12u, "HEARTS HEAL");
     draw_center(13u, "DIAMONDS ARM YOU");
@@ -693,7 +718,7 @@ static void paint_over(const game_state_t *g)
     draw_center(9u, line);
     sb_init(&sb, line, sizeof(line));
     sb_str(&sb, "SEED ");
-    sb_num(&sb, (int16_t)shown_seed);
+    sb_uint(&sb, shown_seed);
     draw_center(11u, line);
     draw_center(16u, "PRESS START");
     /* The last message, on the two rows the room uses for it: the card that ended the run is the
@@ -856,7 +881,7 @@ uint8_t screen_line_overflow(void) { return line_overflow; }
 const uint8_t *screen_map(void) { return screen_map_tiles; }
 const uint8_t *screen_oam(void) { return staged_oam; }
 
-void screen_show(screen_t which, const game_state_t *state, uint16_t seed)
+void screen_show(screen_t which, const game_state_t *state, uint32_t seed)
 {
     shown_seed = seed;
     g_screen = which;

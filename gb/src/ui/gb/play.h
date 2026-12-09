@@ -34,7 +34,7 @@ void play_pad(uint8_t pad);
 void play_frame(void);
 
 game_state_t *play_state(void);
-uint16_t play_seed(void);
+uint32_t play_seed(void);
 uint16_t play_frames(void);
 uint8_t play_weapon_mode(void);
 

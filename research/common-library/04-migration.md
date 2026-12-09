@@ -14,6 +14,16 @@ hashes unchanged.** Not "must not change behaviour" — hashes.
 Every phase below names which of these may move. A phase whose list says _none_ and whose hash moved
 is not finished, and the diff is the diagnosis.
 
+**One hash has since moved, and it is not a phase.** On 2026-12-09 branch `gb-seed-print` fixed the
+Game Boy's signed seed print (the defect §1.4 of the census records as live in that ROM), so
+`gb/scoundrel.gb` is `bd0f4c7b1a10297e…` — 32 768 B, global checksum `0xcd3b`. A fix moves bytes by
+definition; what keeps the record honest is that the **pre-fix commit, rebuilt in a worktree from the
+same manifest, reproduces `28a695bb4b97d2df…` byte for byte**, so the new hash is the change and not
+the toolchain, and the gate that caught the defect is a two-cart A/B over one script (`gb/tools/gb_rom.mjs`,
+"the seed on the panel is the seed the run was dealt from"). `snes/scoundrel.sfc` and
+`gamegear/scoundrel.gg` are unchanged, the latter comment-only, and every phase table's claim above is
+dated to the commit it was measured at.
+
 | Phase | Change                                           | Lines moved    | ROM hashes       | Cost  | Risk                                                    |
 | ----- | ------------------------------------------------ | -------------- | ---------------- | ----- | ------------------------------------------------------- |
 | 0     | Pin the ABI; no paths change                     | +1 file        | none             | hours | none — compile-time only                                |

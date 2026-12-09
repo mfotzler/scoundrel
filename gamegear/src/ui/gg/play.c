@@ -96,8 +96,9 @@ static void say_hit(uint8_t card, uint8_t damage)
 
 /* The seed: the frame counter, as the SNES port does it. A Game Gear has no clock and no battery,
  * so a game started at the same moment of boot deals the same room on the same cart - which is
- * what makes a scripted playthrough and a ROM test reproducible. The title shows the seed's low
- * 16 bits, and gb/tools/seed_probe.c names the room a seed deals. */
+ * what makes a scripted playthrough and a ROM test reproducible. The title shows the whole 32-bit
+ * seed - the number a run is asked for again by - and gb/tools/seed_probe.c names the room a seed
+ * deals. */
 static uint32_t seed_of(uint16_t at_frame)
 {
     return (uint32_t)at_frame * 2654435761u + 12345u;

@@ -379,7 +379,10 @@ typedef struct {
     uint16_t state_health;       /* g->player.health, as the engine left it */
     uint16_t state_deck_length;  /* g->deck_length */
     uint16_t state_room_length;  /* g->room_length */
-    uint16_t state_seed;         /* the seed's low 16 bits the game was dealt from */
+    uint16_t state_seed;         /* the seed's low 16 bits the game was dealt from: every entry on
+                                      this page is 16-bit, which is why the page answers 64 961 for
+                                      the seed the panel prints as 4 055 629 249 (screen.c's
+                                      `sb_uint`, and the gate's A/B, are the whole number) */
     uint16_t state_deck_sum;     /* the sum of the live deck's card ids. With `state_room_sum` below
                                     it is the statement "the cartridge is playing a dealt game": a
                                     dealt deck of 44 cards is 4 964 (the 44 packed card bytes, each

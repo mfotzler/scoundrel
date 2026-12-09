@@ -211,9 +211,15 @@ that is already shared by reference.
 - Not shareable, measured: the renderers (the handheld shims share 3 names of 17; the SNES SDK's 45
   names share none with them), the art formats and their encoders and gates, the frame boundary, CRT0
   and linker pages, ROM headers, mocks, screenshot decoders, and each cartridge's own emulator gate.
-- The duplication's price is in the tree today: the seed printed signed on **both** handhelds, was
-  fixed on one, and is still in the other's shipped ROM
-  (`gb/src/ui/gb/screen.c:79,627,696`).
+- The duplication's price, paid twice: the seed printed **narrow and signed** on both handhelds, and
+  the copy of the drawing code decided its own fate. The Game Gear's was fixed (`7923fec`,
+  `SEED -31003` → `SEED 2197328771`); the Game Boy's shipped that way until 2026-12-09, when its
+  cartridge was measured printing `SEED -575` for a run dealt from 4 055 629 249. The fix is the
+  Game Gear's, and on its own branch (`gb-seed-print`) with its own suite checks and an A/B gate —
+  the same script on the pre-fix cart and the fixed one, the same run, `SEED -575` against
+  `SEED 4055629249`. The Game Boy's ROM bytes move with it: `28a695bb…` → `bd0f4c7b…`, and the
+  pre-fix commit rebuilt in a worktree reproduces `28a695bb…` byte for byte, so the hash is the
+  fix and not the toolchain.
 
 # Web UI
 

@@ -111,6 +111,12 @@ names it", spelled with two vocabularies**, and `gamegear` has `sb_uint` where `
   identical chain is live in the shipped Game Boy ROM: `gb/src/ui/gb/screen.c:79`
   `static uint16_t shown_seed;`, printed at 627 and 696 as `sb_num(&sb, (int16_t)shown_seed)`. The
   Game Gear's suite now pins the digits; the Game Boy's still checks the label.
+  **Closed on 2026-12-09, on branch `gb-seed-print`**, by the same commit's measurements: the chain is
+  the Game Gear's fix (`sb_uint`, `uint32_t` all the way), the Game Boy's suite now pins digits (629
+  checks), and the two carts were run through one script — `SEED -575` on the pre-fix cart,
+  `SEED 4055629249` on the fixed one, the run identical. The Game Boy's ROM bytes moved
+  (`28a695bb…` → `bd0f4c7b…`), which is what a fix looks like; the census's counts of duplicated
+  drawing code are unchanged, and this is the class of defect that duplication is priced in.
 - **Three mutation sweeps** over one engine: 159 mutants per port (`*/tools/mutate.mjs:49` —
   `join(repo, 'snes/tools/mutants.tsv')`), so 477 mutant compiles per full sweep of a shared library.
 - **The engine's struct offsets, hand-spelled twice**: `gb_layout.h:172` and `gg_layout.h:134` both
