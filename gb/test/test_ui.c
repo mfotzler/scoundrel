@@ -389,8 +389,10 @@ static void test_the_cards_read_as_their_cards(void)
             CHECK_EQ(GLYPH(rank[r]), map[(uint16_t)(y + 1u) * GB_MAP_COLS + x + 1u + r]);
         }
         want = "HDSC"[card_suit(card)];
-        (void)want;
-        CHECK_EQ(suit_tile(card), map[(uint16_t)(y + 1u) * GB_MAP_COLS + x + 3u]);
+        /* The suit letter sits right behind the rank, so the row spells "2H", "10S", "KC" -
+           and the cell is the letter, not the 8x8 silhouette the face used to show. */
+        CHECK_EQ(GLYPH((uint8_t)want), map[(uint16_t)(y + 1u) * GB_MAP_COLS + x + 1u + r]);
+        CHECK(suit_tile(card) != map[(uint16_t)(y + 1u) * GB_MAP_COLS + x + 1u + r]);
         /* The centre is the card's kind, and it is 16x16: all four cells of the icon, in the
            order tl, tr, bl, br. A face that spells the suit at 8x8 in the corner and leaves the
            middle paper - what this face did - fails here. */
@@ -407,6 +409,31 @@ static void test_the_cards_read_as_their_cards(void)
         CHECK_EQ(TILE_FRAME_MB, map[(uint16_t)(y + 4u) * GB_MAP_COLS + x + 2u]);
     }
     CHECK(state.room_length > 0u);
+}
+
+/* The letter is the kind, in the one spelling the rest of the game uses: hearts heal, diamonds
+   arm, spades and clubs hurt. The face's letter and the rules' predicate are the same statement,
+   so the deck is walked here: a card drawn as a potion by the rules and lettered S is a card the
+   player reads wrong. */
+static void test_the_suit_letter_is_the_kind_the_rules_use(void)
+{
+    uint8_t i;
+    uint8_t letter;
+    for (i = 0u; i < state.deck_length; i++) {
+        letter = (uint8_t)suit_letter(state.deck[i]);
+        CHECK_EQ((uint8_t)"HDSC"[card_suit(state.deck[i])], letter);
+        if (is_potion(state.deck[i])) {
+            CHECK_EQ('H', letter);
+        }
+        if (is_weapon(state.deck[i])) {
+            CHECK_EQ('D', letter);
+        }
+        if (is_monster(state.deck[i])) {
+            CHECK(letter == 'S' || letter == 'C');
+        }
+    }
+    /* a dealt game's deck: 44 cards, 4 of them in the room, so the walk is a deck's */
+    CHECK(state.deck_length == 40u);
 }
 
 /* An engaged card says so without covering up what it is. The ring used to sit in the face's
@@ -590,6 +617,7 @@ int main(void)
     test_weapon_mode_toggles();
     test_start_restarts_a_finished_run();
     test_the_cards_read_as_their_cards();
+    test_the_suit_letter_is_the_kind_the_rules_use();
     test_an_engaged_card_keeps_its_icon();
     test_sprite_tiles_reach_the_sprite_block();
     test_sprites_are_on_screen();

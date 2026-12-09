@@ -138,6 +138,11 @@ uint16_t screen_tile_bytes(void);  /* tile-data bytes uploaded (boot: the whole 
  * faces back with it, so the mapping the screens use is not a secret they keep from the tests. */
 uint8_t suit_tile(uint8_t card);
 
+/* A card's suit as the letter the screens spell the top row with: 'H', 'D', 'S', 'C'. The face
+ * reads "2H", "10S", "KC" - the same letters the legend, the HUD and the engagement list use, so
+ * a card says its kind in the alphabet the player is already reading. */
+char suit_letter(uint8_t card);
+
 /* A card's centre icon as its BASE tile: the 16x16 icon is four tiles - base, base+1, base+2,
  * base+3, in the order top-left, top-right, bottom-left, bottom-right. A suit for a monster, the
  * weapon, the potion. The suite reads the faces back through this, all four cells. */

@@ -416,6 +416,15 @@ uint8_t centre_tile(uint8_t card)
     }
 }
 
+/* A card's suit as the letter the rest of the game already spells it with: HEARTS HEAL,
+   DIAMONDS ARM YOU, SPADES CLUBS HURT, "ENGAGED: 5H 7S 9D". A silhouette has to be learned and,
+   at 8x8 in a 40x40 face, a club is not tellable from a spade; a letter is the same fact stated
+   in the only alphabet the player is already reading. The 16x16 centre icon stays as the shape. */
+char suit_letter(uint8_t card)
+{
+    return "HDSC"[card_suit(card)];
+}
+
 uint8_t suit_tile(uint8_t card)
 {
     switch (card_suit(card)) {
@@ -488,7 +497,10 @@ static void draw_card(uint8_t slot, uint8_t card, uint8_t engaged)
     for (row = 0u; rank[row] != 0 && row < 2u; row++) {
         put((uint8_t)(x + 1u + row), (uint8_t)(y + 1u), GLYPH(rank[row]));
     }
-    put((uint8_t)(x + 3u), (uint8_t)(y + 1u), suit_tile(card));
+    /* The suit letter right behind the rank, so the row spells the card the way the legend does:
+       "2H", "10S", "KC". A two digit rank takes the third cell, and the letter the fourth: the
+       widest face on screen is "10S", three cells of the five. */
+    put((uint8_t)(x + 1u + row), (uint8_t)(y + 1u), GLYPH(suit_letter(card)));
     /* The centre: 16x16, the kind of the card, in the two rows under the rank. */
     base = centre_tile(card);
     put((uint8_t)(x + 1u), (uint8_t)(y + 2u), base);
