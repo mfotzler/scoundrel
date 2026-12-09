@@ -5,8 +5,11 @@
 #   ./gamegear/tools/gg.sh gate        # the three suites a mutant has to fail
 #   ./gamegear/tools/gg.sh art         # regenerate the tile set, then check it
 #   ./gamegear/tools/gg.sh mutation    # every wrong rule, through the gate (~10 min)
-#   ./gamegear/tools/gg.sh rom         # the build manifest the cartridge ROM is made from
+#   ./gamegear/tools/gg.sh rom         # the build manifest the cartridge ROM is made from, and the header check
 #   ./gamegear/tools/gg.sh shot SHOT   # a screenshot, decoded back into tiles and text (--expect TEXT)
+#   ./gamegear/tools/gg.sh format SHOT # which of the five tile byte layouts the VDP is reading (--expect PLANAR)
+#   ./gamegear/tools/gg.sh probe PAGE  # a $D100 probe dump, decoded through the page's own offset table
+#   ./gamegear/tools/gg.sh cram CRAM   # a gg_cram dump, against assets/art.c's palette
 #   ./gamegear/tools/gg.sh clean
 #
 # Nothing here installs a compiler. The suites need a host cc, make, node and python3; SteamOS has
@@ -71,20 +74,39 @@ mutation)
     ;;
 rom)
     # The cartridge is built by romdev, whose WASM toolchain carries SDCC's z80 port: no host
-    # compiler is involved, and the manifest below is the whole recipe. The build writes the
-    # `TMR SEGA` header and its checksum, and `rom` verifies the ROM in the tree against the
-    # manifest - a ROM that has not been built from the recipe fails here, which is the point.
+    # compiler is involved, and the manifest below is the whole recipe. The link writes a `TMR
+    # SEGA` window, its own region/size byte and a checksum that is not the sum, and it leaves the
+    # Game Gear's signature bytes empty - so the manifest names a post-build step, gg_header.mjs,
+    # and `rom` verifies the ROM in the tree against it. A ROM that has not had the step run fails
+    # here, which is the point: the header is what makes the image a Game Gear cartridge.
     node "$GG/tools/gg_rom.mjs"
     if [ -f "$GG/scoundrel.gg" ]; then
-        node "$GG/tools/check_header.mjs" --check
+        node "$GG/tools/gg_header.mjs" --check
     fi
     ;;
 shot)
-    # A screenshot read as pictures. frame({op:'verify'}) counts pixels and is true for a screen
-    # whose letters are missing; the staged map reads back perfectly; the name table in VRAM reads
-    # back correctly. Matching every 8x8 cell of the 160x144 window against assets/art.h is the
-    # check that sees the holes.
-    node "$GG/tools/screen_text.mjs" "${@:2}"
+    # A screenshot read as pictures. frame({op:'verify'}) counts pixels and colours and is true for
+    # a screen whose letters are missing and for a screen whose hearts are black; the staged map
+    # reads back perfectly; the name table in VRAM reads back correctly. Matching every 8x8 cell of
+    # the 160x144 window - name-table column 6, row 3 - against assets/art.c is the check that sees
+    # the holes.
+    node "$GG/tools/gg_screen_text.mjs" "${@:2}"
+    ;;
+format)
+    # Five byte layouts claim a Game Gear tile; one is what the VDP reads. The tool scores all five
+    # against a real picture, so the answer is the picture's, not a comment's.
+    node "$GG/tools/gg_tile_format.mjs" "${@:2}"
+    ;;
+probe)
+    # A probe page dump (memory({op:'read', region:'system_ram', offset:0x1100, length:512})),
+    # decoded through the field-offset table the cartridge itself publishes: nothing on this side
+    # counts struct bytes.
+    node "$GG/tools/gg_probe.mjs" "${@:2}"
+    ;;
+cram)
+    # A CRAM dump (memory({op:'read', region:'gg_cram', offset:0, length:64})), byte for byte
+    # against assets/art.c's palette, with the 4-level ramp and the bits the console discards.
+    node "$GG/tools/gg_cram.mjs" "${@:2}"
     ;;
 clean)
     if command -v cc >/dev/null 2>&1; then

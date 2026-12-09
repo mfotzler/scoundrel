@@ -35,7 +35,9 @@ for (const name of only(snesFiles, ggFiles)) {
   failures++;
 }
 for (const name of only(ggFiles, snesFiles)) {
-  console.error(`  gamegear/src/game/${name} is not in snes/src/game: the engine is copied, not forked`);
+  console.error(
+    `  gamegear/src/game/${name} is not in snes/src/game: the engine is copied, not forked`,
+  );
   failures++;
 }
 
@@ -58,4 +60,6 @@ if (failures) {
   console.error(`engine sync: ${failures} problem(s)`);
   process.exit(1);
 }
-console.log(`engine sync: gamegear/src/game is snes/src/game, ${snesFiles.length} files, byte for byte`);
+console.log(
+  `engine sync: gamegear/src/game is snes/src/game, ${snesFiles.length} files, byte for byte`,
+);
