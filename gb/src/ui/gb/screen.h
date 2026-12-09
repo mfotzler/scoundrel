@@ -138,6 +138,11 @@ uint16_t screen_tile_bytes(void);  /* tile-data bytes uploaded (boot: the whole 
  * faces back with it, so the mapping the screens use is not a secret they keep from the tests. */
 uint8_t suit_tile(uint8_t card);
 
+/* A card's centre icon as its BASE tile: the 16x16 icon is four tiles - base, base+1, base+2,
+ * base+3, in the order top-left, top-right, bottom-left, bottom-right. A suit for a monster, the
+ * weapon, the potion. The suite reads the faces back through this, all four cells. */
+uint8_t centre_tile(uint8_t card);
+
 uint8_t screen_widest(void);
 
 /* How many lines asked for more columns than the screen has. A line that overflows is not

@@ -390,6 +390,32 @@ static void draw_message(void)
 
 /* ── the cards ─────────────────────────────────────────────────────────────────────── */
 
+/* The card's centre icon as its base tile: the four tiles at base, base+1, base+2,
+   base+3 are the 16x16 top-left, top-right, bottom-left, bottom-right. The centre is where
+   a card's kind is read - a suit, a weapon, a potion - and at 8x8 it is one blob in a
+   40x40 face: on a DMG screen the silhouette is the only thing that tells a club from a
+   spade, so the centre is 16x16 and the small suit stays where a playing card puts it, in
+   the corner beside the rank. */
+uint8_t centre_tile(uint8_t card)
+{
+    if (is_weapon(card)) {
+        return TILE_BIG_WEAPON;
+    }
+    if (is_potion(card)) {
+        return TILE_BIG_POTION;
+    }
+    switch (card_suit(card)) {
+        case SUIT_SPADES:
+            return TILE_BIG_SPADE;
+        case SUIT_HEARTS:
+            return TILE_BIG_HEART;
+        case SUIT_DIAMONDS:
+            return TILE_BIG_DIAMOND;
+        default:
+            return TILE_BIG_CLUB;
+    }
+}
+
 uint8_t suit_tile(uint8_t card)
 {
     switch (card_suit(card)) {
@@ -432,6 +458,7 @@ static void draw_card(uint8_t slot, uint8_t card, uint8_t engaged)
     uint8_t x = (uint8_t)(slot * CARD_TILE_W);
     uint8_t y = CARD_BAND_ROW;
     uint8_t row;
+    uint8_t base;
     char rank[4];
     sb_t sb;
 
@@ -441,12 +468,16 @@ static void draw_card(uint8_t slot, uint8_t card, uint8_t engaged)
         return;
     }
     fill_rect(x, y, CARD_TILE_W, CARD_TILE_H, TILE_BLANK);
-    /* the frame: corners and the two sides; the top and bottom rows carry the rank */
+    /* The frame: corners, the two sides, and the top and bottom middle. Corners and sides
+       alone leave the rank row and the bottom row open in the middle, and a face with a
+       hole in it reads as four brackets with a rank floating in the dungeon. */
     put(x, y, TILE_FRAME_TL);
     put((uint8_t)(x + 4u), y, TILE_FRAME_TR);
     put(x, (uint8_t)(y + 4u), TILE_FRAME_BL);
     put((uint8_t)(x + 4u), (uint8_t)(y + 4u), TILE_FRAME_BR);
     for (row = 1u; row < 4u; row++) {
+        put((uint8_t)(x + row), y, TILE_FRAME_MT);
+        put((uint8_t)(x + row), (uint8_t)(y + 4u), TILE_FRAME_MB);
         put(x, (uint8_t)(y + row), TILE_FRAME_ML);
         put((uint8_t)(x + 4u), (uint8_t)(y + row), TILE_FRAME_MR);
     }
@@ -458,15 +489,16 @@ static void draw_card(uint8_t slot, uint8_t card, uint8_t engaged)
         put((uint8_t)(x + 1u + row), (uint8_t)(y + 1u), GLYPH(rank[row]));
     }
     put((uint8_t)(x + 3u), (uint8_t)(y + 1u), suit_tile(card));
-    put((uint8_t)(x + 2u), (uint8_t)(y + 2u), engaged ? TILE_MARK : TILE_BLANK);
-    if (is_weapon(card)) {
-        put((uint8_t)(x + 2u), (uint8_t)(y + 3u), TILE_WEAPON);
-    }
-    else if (is_potion(card)) {
-        put((uint8_t)(x + 2u), (uint8_t)(y + 3u), TILE_POTION);
-    }
-    else {
-        put((uint8_t)(x + 2u), (uint8_t)(y + 3u), suit_tile(card));
+    /* The centre: 16x16, the kind of the card, in the two rows under the rank. */
+    base = centre_tile(card);
+    put((uint8_t)(x + 1u), (uint8_t)(y + 2u), base);
+    put((uint8_t)(x + 2u), (uint8_t)(y + 2u), (uint8_t)(base + 1u));
+    put((uint8_t)(x + 1u), (uint8_t)(y + 3u), (uint8_t)(base + 2u));
+    put((uint8_t)(x + 2u), (uint8_t)(y + 3u), (uint8_t)(base + 3u));
+    /* The engaged mark moves to the face's bottom right: the centre is the icon's cell,
+       and a ring over the icon hides the shape that says what the card is. */
+    if (engaged) {
+        put((uint8_t)(x + 3u), (uint8_t)(y + 3u), TILE_MARK);
     }
 }
 

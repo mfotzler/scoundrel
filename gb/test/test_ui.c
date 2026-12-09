@@ -361,6 +361,7 @@ static void test_the_cards_read_as_their_cards(void)
 {
     const uint8_t *map = screen_map();
     uint8_t slot;
+    uint8_t base;
     uint8_t rank[4];
     char want;
     for (slot = 0u; slot < state.room_length; slot++) {
@@ -390,11 +391,46 @@ static void test_the_cards_read_as_their_cards(void)
         want = "HDSC"[card_suit(card)];
         (void)want;
         CHECK_EQ(suit_tile(card), map[(uint16_t)(y + 1u) * GB_MAP_COLS + x + 3u]);
-        /* the frame's corners, so the card has an edge the cursor can sit on */
+        /* The centre is the card's kind, and it is 16x16: all four cells of the icon, in the
+           order tl, tr, bl, br. A face that spells the suit at 8x8 in the corner and leaves the
+           middle paper - what this face did - fails here. */
+        base = centre_tile(card);
+        CHECK_EQ(base, map[(uint16_t)(y + 2u) * GB_MAP_COLS + x + 1u]);
+        CHECK_EQ((uint8_t)(base + 1u), map[(uint16_t)(y + 2u) * GB_MAP_COLS + x + 2u]);
+        CHECK_EQ((uint8_t)(base + 2u), map[(uint16_t)(y + 3u) * GB_MAP_COLS + x + 1u]);
+        CHECK_EQ((uint8_t)(base + 3u), map[(uint16_t)(y + 3u) * GB_MAP_COLS + x + 2u]);
+        /* The frame's corners, and the middle of its top and bottom edges, so the card has an
+           edge all the way round that the cursor can sit on. */
         CHECK_EQ(TILE_FRAME_TL, map[y * GB_MAP_COLS + x]);
         CHECK_EQ(TILE_FRAME_BR, map[(uint16_t)(y + 4u) * GB_MAP_COLS + x + 4u]);
+        CHECK_EQ(TILE_FRAME_MT, map[y * GB_MAP_COLS + x + 2u]);
+        CHECK_EQ(TILE_FRAME_MB, map[(uint16_t)(y + 4u) * GB_MAP_COLS + x + 2u]);
     }
     CHECK(state.room_length > 0u);
+}
+
+/* An engaged card says so without covering up what it is. The ring used to sit in the face's
+   centre, and the centre is the icon's cell: a mark over the shape, on the one cell that says a
+   monster is a club and not a spade. So the mark is at the face's bottom right, and the icon keeps
+   its 2x2 block. A room card is on the engagement list when the room is completed - its last card
+   is kept - so the suite puts one there and reads the face back. */
+static void test_an_engaged_card_keeps_its_icon(void)
+{
+    const uint8_t *map = screen_map();
+    uint8_t card = state.room[0];
+    uint8_t base = centre_tile(card);
+    uint16_t x = 0u;
+    uint16_t y = CARD_BAND_ROW;
+
+    state.engaged[0] = card;
+    state.engaged_count = 1u;
+    tap(GB_PAD_LEFT); /* the view changed, so the room repaints with the mark on it */
+
+    CHECK_EQ(base, map[(y + 2u) * GB_MAP_COLS + x + 1u]);
+    CHECK_EQ((uint8_t)(base + 1u), map[(y + 2u) * GB_MAP_COLS + x + 2u]);
+    CHECK_EQ((uint8_t)(base + 2u), map[(y + 3u) * GB_MAP_COLS + x + 1u]);
+    CHECK_EQ((uint8_t)(base + 3u), map[(y + 3u) * GB_MAP_COLS + x + 2u]);
+    CHECK_EQ(TILE_MARK, map[(y + 3u) * GB_MAP_COLS + x + 3u]);
 }
 
 /* ── the platform's own rules, asserted where they can bite ──────────────────────────── */
@@ -554,6 +590,7 @@ int main(void)
     test_weapon_mode_toggles();
     test_start_restarts_a_finished_run();
     test_the_cards_read_as_their_cards();
+    test_an_engaged_card_keeps_its_icon();
     test_sprite_tiles_reach_the_sprite_block();
     test_sprites_are_on_screen();
     test_no_line_asks_for_more_columns_than_there_are();
