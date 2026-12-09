@@ -17,7 +17,7 @@
    gate the ROM has to clear on the emulator. Both are generated from this file, so the manifest an
    agent runs and the one a human reads are the same text.
 */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const gb = resolve(import.meta.dirname, '..');
@@ -35,6 +35,11 @@ const SOURCES = [
   'src/ui/gb/screen.c',
   'src/ui/gb/play.c',
   'src/ui/gb/ui.c',
+  //  A probe of the calling convention, in its own module: one function taking a 16-bit, a 32-bit
+  //  and a pointer argument, keeping what it was handed, so the emulator can read whether arguments
+  //  cross a module boundary at all. calltest.c names why it exists. The layout probe is its
+  //  readout; the game never calls it.
+  'src/ui/gb/calltest.c',
 ];
 
 /** Every header, registered under the two spellings its includes use. The build flattens the
@@ -51,6 +56,7 @@ const HEADERS = {
   'ui.h': 'src/ui/gb',
   'gb_shim.h': 'src/ui/gb',
   'gb_layout.h': 'src/ui/gb',
+  'calltest.h': 'src/ui/gb',
   'art.h': 'assets',
 };
 
@@ -106,54 +112,81 @@ const postBuild = {
  *  A check whose `expect` is not met is written as it is: `FAILING`, with the numbers that failed.
  *  The last time this file described a cartridge it did not have, the layout was 1 KB of map page
  *  sitting inside the linker's `.bss` and the game played an undealt state, and the prose did not
- *  notice - so the measurements below are dated by what they say.
+ *  notice - so the measurements below are dated by what they say. The set below is from the ROM whose
+ *  sha256 is in "the build is the build twice", and every number in it was read off that cartridge.
  *
- *  Two of these read the **layout probe** at $D100 (gb_layout.h, filled by the cartridge at boot,
+ *  Most of these read the **layout probe** at $D100 (gb_layout.h, filled by the cartridge at boot,
  *  zeroed there first because a pinned page is outside the crt0's clear). It exists because the
  *  addresses in a comment are a claim: the probe reports the sizes the compiler built, every field's
- *  offset, the address each pinned object really got, the frame's LY and STAT meters, and the state's
- *  numbers as the program itself reads them. The last of those is the only channel the state has:
- *  the core will not read the state's page back (check "what the core will not read back").
+ *  offset - including the page's own field offsets, in a table at a fixed byte - the address each
+ *  pinned object really got, the frame's LY and STAT meters, and the state's numbers as the program
+ *  itself reads them.
  *
  *  The screenshots are read by `node gb/tools/screen_text.mjs`, which matches every 8x8 cell of a
  *  frame against assets/art.h and prints the screen as 18 rows of 20 characters. `verified:true` is
- *  true of a screen whose letters are missing, and of a screen whose numbers run off the edge. */
+ *  true of a screen whose letters are missing, of a screen whose numbers run off the edge, and of a
+ *  screen with the room's cursor sprite sitting on top of it - three of this port's defects were
+ *  invisible to it, and each is pinned by a check below. */
 const checks = [
   {
     name: 'the cartridge header is a real cartridge header',
     how: 'the postBuild verify: `node gb/tools/patch_title.mjs --check`',
     expect:
-      'title SCOUNDREL at $0134, the Nintendo logo at $0104, $0143 0x00 (DMG only), $0147 0x00 (ROM only), $0148 0x00 (32 KB), $0149 0x00 (no RAM), the header checksum at $014D 0x04 and the global checksum at $014E/$014F both true. Measured on the linked binary before the step: the title $FF-padded, $0147 0x03, $0149 0x02, and --check fails it on both counts',
+      'title SCOUNDREL at $0134, the Nintendo logo at $0104, $0143 0x00 (DMG only), $0147 0x00 (ROM only), $0148 0x00 (32 KB), $0149 0x00 (no RAM), licensee 0x33, the header checksum at $014D 0x04 and the global checksum at $014E/$014F 0xa0c8, both true. Measured on the linked binary before the step: the title $FF-padded, $0147 0x03, $0149 0x02, licensee 0xff, global 0xb4c8 - and --check fails it on all four counts',
   },
   {
     name: 'the build is the build twice',
     how: 'build to two output paths and compare, with no patch step',
     expect:
-      'the linked bytes are identical from either path - measured 033791c1b7725b3f... for both, 32 768 bytes; the patched ROM in the tree is 83d6fff006aaedf0...',
+      'the linked bytes are identical from either path - measured 2deb87bd57c23cd3... for both, 32 768 bytes; the patched ROM in the tree is e7c3691ebd55bf44.... Run the patch step and verify, because the sha the checks below are dated by is the patched ROM',
   },
   {
     name: 'the cartridge reports its own layout, and it is the documented one',
-    how: "memory({op:'read', region:'system_ram', offset:0x1100, length:239}) - PROBE_RAM $D100",
+    how: "memory({op:'read', region:'system_ram', offset:0x1100, length:512}) - PROBE_RAM $D100 - reading every field through the probe's own offset table, at 0x1100+2+2i",
     expect:
-      'magic 0x5C4B; sizeof(game_state_t) 75; sizeof(game_status_t) 1; the offsets 0,1,2,15,16,20,21,65,66,67,69,70,71,74; and the addresses the code computes: probe $D100, screen_map_tiles $D200, staged_oam $D000, game $C171 (the linker keeps it: the state is not pinned, and an annotated pair gives the modules two objects). The page is zeroed at boot by `probe_clear`, because a pinned page is outside the crt0 clear: measured, the counters the frame loop increments accumulated out of WRAM fill and reported 32 767 and 65 535 for a run that dropped nothing',
+      "magic 0x5C4B; probe_size 313 (sizeof(layout_probe_t) as sm83 measured it - the host compiler pads this struct, so the host's answer is not the cartridge's); sizeof(game_state_t) 75; sizeof(game_status_t) 1; the state offsets 0,1,2,15,16,20,21,65,66,67,69,70,71,74; sizeof(void *) 2; and the addresses the code computes: probe $D100, staged_oam $D000, screen_map_tiles $D300 (the declared MAP_RAM and the published `map_addr` are the same page), `game` $D800 beside play.c's pointer $D800, and `state_boot_match` 1. Measured at the title, before START, the published state numbers are 255, 255, 255: that page is power-up fill, because nothing has been dealt yet - which is what the run that never dealt a game looked like everywhere except the title. The page is zeroed at boot by `probe_clear`, because a pinned page is outside the crt0 clear: measured, the counters the frame loop increments accumulated out of WRAM fill and reported 32 767 and 65 535 for a run that dropped nothing",
+  },
+  {
+    name: 'the probe says where its own fields are, and nothing on the emulator side counts bytes',
+    how: "the 31-entry `off_probe` table at $D100+2 - the page's field offsets as the cartridge computes them - and then every field read through its entry",
+    expect:
+      'every field the gate asserts has an entry, and the reads go through it. The table is uint16_t, which is measured and not tidy: the page passed 255 bytes the day the state numbers went in, and an 8-bit table answered 11 for an offset of 267, so every field after it was read 256 bytes away - which is what made a working page read as a scribbled one for a whole session. The published state numbers are the same argument one level in: play.c reads each field at the offset ui.c computed off the object at boot (`off[]`), so the page the gate decodes and the numbers the page publishes are the same bytes read the same way. Two spellings of one field are kept side by side to catch the disagreement - `state_attached` as the member `GS->player.attached_count` and `state_attached_byte` as the byte at `off[3]` - and on this cartridge the member reads one byte above the offset the same compiler publishes for the same member. The screens read the member, the decoded screenshot is their gate, and `TAKEN 0` is what both spellings say',
+  },
+  {
+    name: 'the state the cartridge plays is the state the engine dealt',
+    how: "the probe's state_* fields (read through the offset table) after START, decoded against the state's own page at memory({op:'read', region:'system_ram', offset:0x1800, length:96}) - $D800 - at the offsets the probe publishes for them",
+    expect:
+      "health 20, deck_length 40, room_length 4, status 0, engaged 0, attached 0, seed 361, score 65 334 (the two's-complement bits of -202), deck_sum 4 689, room_sum 275 - and the two sums adding to 4 964, which is the 44 packed card bytes (`suit << 6 | (rank - 2)`) counted exactly once, and is the cartridge's statement that a game was dealt. The same numbers come back off the page: the room reads `42 08 c4 05` (4D 10H 6C 5S), and the decoded screenshot says HEALTH 20/20 DECK 40, WEAPON --, TAKEN 0. The run that failed this published health 255, deck_length 255, room_length 255, deck_sum 60 890 (44 bytes of 0xFF), status 255 - a page of program bytes, `0xC9` for 201, read from an address the compiler had folded to zero - and the screens drew it as HEALTH 201/20 DECK 255, TAKEN 255, 23 columns on a 20-column screen",
+  },
+  {
+    name: 'every pinned page reads back out of the cartridge, byte for byte',
+    how: "memory({op:'read', region:'system_ram', ...}) at $D100 (the probe), $D300 (the staged map), $D800 (the state) and $DC00 (the calling-convention report), each decoded at the offsets the probe publishes",
+    expect:
+      "all four read truthfully, and the state decodes to the numbers the probe publishes - health, deck length, room length, status, score, engaged, attached, deck_sum, room_sum - all equal. That is a change from an earlier draft of this file, which wrote that the core 'will not read the state's page back' and leaned on the probe alone: the claim was true of the page the linker made at $C171 and of a pointer folded to $0000, and it stopped being true the day the state was pinned at $D800. A check that reads a page through offsets the cartridge published is stronger than one that reads it through a comment, so both are kept",
+  },
+  {
+    name: 'the calling convention, measured on its own page',
+    how: "memory({op:'read', region:'system_ram', offset:0x1c00, length:10}) - calltest.c's page at $DC00, filled by one boot call `calltest(0x1234, 0x00DE, &game)`",
+    expect:
+      "the 16-bit argument 4 660 (0x1234), the 32-bit one 222 (0xDE), the pointer $D800, and the `done` flag 1 - so the first argument arrives in `de`, the rest on the stack at `sp+4`, and a pointer argument carries the pinned address across a module boundary. The report lives on a page calltest.c defines, in a module nothing else includes, and that is the measured reason: a global that a second module only *declares* is read from $0000 by this front end - the same fold as `&symbol`, which is the defect this page was built to pin down. An earlier version of the report shared the probe's page and answered zeros for the arguments while the disassembly showed them arriving",
   },
   {
     name: 'the map the PPU is drawing is the map the screens staged',
-    how: "memory({op:'read', region:'gb_vram', offset:0x1c00, length:576}) against memory({op:'read', region:'system_ram', offset:0x1200, length:576}), at a settled screen and mid-stream",
+    how: "memory({op:'read', region:'gb_vram', offset:0x1c00, length:576}) against memory({op:'read', region:'system_ram', offset:0x1300, length:576}), cell for cell, at the title, in the room, on the end screen and after 400 idle frames, and the probe's row dirty list beside them",
     expect:
-      '0 cells of difference once the frames have settled - at the title, in the room, after 200 presses, and after 400 idle frames. Mid-stream the difference is the rows on their way: measured 17 and 77 cells at the marks of a scripted run, and 0 by the time the run settles. Before the row budget was 1, the same comparison measured 47 to 284 cells of a settled screen the PPU was not drawing - and the screenshots showed "S OU DR L"',
+      '0 cells of difference at all four marks, and 0 rows owed by the row dirty list at each of them - the screens have sent everything they staged. Mid-stream the difference is the rows on their way: a screen paints 18 rows and the flush pays one a frame, so the frame that changes a screen leaves 18 rows owed, and the row dirty list counts them down. Before the row budget was 1, the same comparison measured 47 to 284 cells of a settled screen the PPU was not drawing - and the screenshots showed "S OU DR L"',
   },
   {
     name: 'every map write lands in the blanking the hardware honours',
-    how: "the probe's $D100+202..: map_start_ly, map_end_ly, map_end_mode, dma_mode, map_dropped, dma_illegal, map_requeued; then 400 idle frames and read again",
+    how: "the probe's map_start_ly, map_end_mode, map_dropped, map_requeued, read at the end screen and again after 400 idle frames",
     expect:
-      'map_start_ly 146, map_end_ly 151, map_end_mode 1 (vblank: writes are honoured), dma_mode 1, and over 400 idle frames all three counters grow by 0 - measured dropped 0, requeued 0, dma_illegal 0, paints 0. A write that reaches mode 2 (the PPU finding pixels) or 3 (transferring them) is discarded, not delayed, and no other check in the build can tell: the byte is gone from the screen and present in the staged map',
+      'map_start_ly 146, map_end_mode 1 (vblank: writes are honoured), and over 400 idle frames dropped 0, requeued 0, paints 0. A write that reaches mode 2 (the PPU finding pixels) or 3 (transferring them) is discarded, not delayed, and no other check in the build can tell: the byte is gone from the screen and present in the staged map. The re-queue is bounded to four strikes for the same reason - a byte the hardware will not take has to be reported, not sent forever',
   },
   {
     name: 'the row budget is the measured window, not a guess',
-    how: 'ROWS_PER_FLUSH in src/ui/gb/screen.h; the host suite asserts a frame writes at most that many map bytes; the probe says what a row costs in scanlines',
+    how: 'ROWS_PER_FLUSH in src/ui/gb/screen.c; the host suite asserts a frame writes at most that many map bytes; the probe says what a row costs in scanlines',
     expect:
-      '1 row. The window is 10 scanlines (LY 144..153): arriving 2, the sprite DMA 1, a 20-byte row 7 - measured in `row_ly` and `map_end_ly`. The same row in SDCC C costs 228 cycles a byte, the whole window, so the copy is assembly (`vram_copy_row_asm`: 42 cycles a byte). Two rows was the earlier budget, and it put the second row in mode 2',
+      '1 row. The window is 10 scanlines (LY 144..153): arriving 2, the sprite DMA 1, a 20-byte row 7 - measured in `row_ly` and `map_start_ly` 146. The same row in SDCC C costs 228 cycles a byte, the whole window, so the copy is assembly (`vram_copy_row_asm`: 42 cycles a byte). Two rows was the earlier budget, and it put the second row in mode 2',
   },
   {
     name: 'the OAM DMA reads the page the port pins',
@@ -162,68 +195,55 @@ const checks = [
       "0xD0, the page staged_oam is pinned on ($D000), and the probe agrees. The runtime's shadow at $C100 is an absolute object with SDCC's .bss allocated across the page, so copying 160 sprite bytes into it wrote over the linker's variables - the screens' 'a snapshot exists' flag among them - and every frame repainted the whole screen. The DMA runs first inside the window, straight from the screens' own buffer: a 160-byte copy through a generic pointer costs about the whole window by itself",
   },
   {
-    name: 'the cursor is four sprites, in OAM and on screen',
-    how: "memory({op:'read', region:'gb_oam', offset:0, length:16})",
+    name: "the cursor is the room's box, and only the room has one",
+    how: "memory({op:'read', region:'gb_oam', offset:0, length:16}) at the title, in the room and on the end screen",
     expect:
-      'the four corners: y 56 and 88, x 8 and 40, tiles 12, 13, 14, 15, attribute 0 - the tiles are the corners in assets/art.h, and all four are below 128, which is what check_art.py proves',
+      "in the room, the four corners: y 56 and 88, x 8 and 40, tiles 12, 13, 14, 15, attribute 0 - the corners in assets/art.h, all four below 128, which is what check_art.py proves. At the title and on the end screen all four Y bytes are 0, which is how this port hides a sprite. Measured on the end screen: `0 8 12 0, 0 40 13 0, 0 8 14 0, 0 40 15 0` - the box moved off the top, its tiles and X left where the room put them. This is a defect that was live: `draw_cursor` is the only code that writes those four sprites, the room was the only screen that called it, and the frame DMAs the staged table every frame, so the box sat on the game-over panel at the card band - on the one screen that never repaints, so nothing was ever going to overwrite it. frame({op:'verify'}) is true with the box there, and the staged map reads back perfectly. The host suite's predicate for the box needed the positions in it as well as the tiles, because hiding is by Y",
   },
   {
     name: 'the screen spells itself out',
-    how: "frame({op:'screenshot', path:build/x.png}) at a settled screen, then `node gb/tools/screen_text.mjs --expect TEXT build/x.png`",
+    how: "frame({op:'screenshot', path:build/x.png}) at a settled screen, then `node gb/tools/screen_text.mjs build/x.png`",
     expect:
-      'every 8x8 cell of the frame matches an art tile, so the decoder prints text with no unmatched cells. The title says SCOUNDREL, A CARD CRAWL, SEED 12345, HEARTS HEAL, DIAMONDS ARM YOU, PRESS START; the room says HEALTH, WEAPON, POTION, ENGAGED, A ENGAGE B AVOID, SEL WEAPON START NEW, and draws the card faces (corners 12..15, rank and suit glyphs). This is the gate that sees a missing glyph: frame({op:"verify"}) is true for that screen (four colours, thousands of non-dominant pixels), the tiles in VRAM read back correctly, and the staged map reads back perfectly',
+      "every 8x8 cell of the frame matches an art tile, so the decoder prints text with no unmatched cells. The title says SCOUNDREL, A CARD CRAWL, SEED 12345, HEARTS HEAL, DIAMONDS ARM YOU, SPADES CLUBS HURT, PRESS START; the room says HEALTH 20/20 DECK 40, WEAPON -- TAKEN 0, POTION READY, ENGAGED NONE, A ENGAGE B AVOID, SEL WEAPON START NEW, and draws the card faces; the end screen says YOU WERE SLAIN, SCORE -170, HEALTH LEFT 0, MONSTERS LEFT 170, SEED 361, the card that ended the run (THE 14C HITS YOU / FOR 6) and PRESS START, with none of the room's rows left under it. This is the gate that sees a missing glyph, a number off the edge and a screen that kept the previous screen's rows: verified:true is true of all three",
   },
   {
     name: 'no line runs off the screen',
-    how: "the probe's widest (offset 46) - the widest line the screens were ever asked to draw - and test_ui.c's `test_no_line_asks_for_more_columns_than_there_are`",
+    how: "the probe's widest - the widest line the screens were ever asked to draw - and test_ui.c's `test_no_line_asks_for_more_columns_than_there_are`",
     expect:
-      '20 columns, the screen. Measured on the current ROM: 23 - the HUD asking for `HEALTH 201/20 DECK 255`, which is the state below talking, and the last three columns are simply not drawn. The host suite asserts the same bound on the mock, where a corrupt state cannot be produced',
+      '20 columns, the screen: measured 17 at the title and 20 in the room and at the end of a full playthrough. It read 23 on the run that was reading program bytes - `HEALTH 201/20 DECK 255` - which is why it is in the gate and not only in the host suite, where a corrupt state cannot be produced',
   },
   {
-    name: 'the state the cartridge plays is the state the engine dealt',
-    how: "the probe's state_health, state_deck_length, state_room_length, state_deck_sum, state_status, state_attached, state_engaged ($D100+223..238), published by play.c through the pointer the screens draw from, after START",
+    name: 'a scripted playthrough plays a run to its end',
+    how: "input({op:'set'}) presses of A with a 12-frame hold and a 10-frame release - the emulator takes 7 to 10 frames to deliver an edge, and a 3-frame hold measures a game that answers nothing - reading the state's page between presses, then 40 frames to settle and a screenshot",
     expect:
-      'health 20, deck_length 40, room_length 4, deck_sum 946 (0+1+...+43, a dealt deck), status 0, attached 0, engaged 0 - what the rules say a dealt game is, and what the host suite prints for the same code and seed (`HEALTH 20/20 DECK 40`).',
-    status:
-      'FAILING. Measured: health 201, deck_length 255, room_length 255, deck_sum 60 890 (44 bytes of 0xFF), status 255, attached 255, engaged 255 - an undealt page, and the decoded screenshot agrees: `HEALTH 201/20 DECK 2`, `TAKEN 255`. No write reaches the page $C171 the probe publishes for `game` (a write breakpoint over 80 frames from a START press finds nothing), while the START press demonstrably runs `new_game()` (state_seed changes per press: 18 594, 1 297, 47 453). The bytes read as code-page values (0xC9 = `ret`, 0xFF padding) and never change, which is what a pointer aimed at ROM looks like. The engine predicates - one pointer argument - answer the buttons on the cartridge; `create_game(game_state_t *g, uint32_t seed)` is the one entry point with a pointer and a 32-bit argument, and it is the one whose effect never arrives. Card and state identity are asserted on the host suite, never from a WRAM read',
+      'ten presses, and the run ends: health 20, 20, 14, 14, 20, 12, 12, 12, 6, 0; deck_length 40 down to 31 as rooms complete; room_length cycling 4, 3, 2 and refilling to 4; engaged counting 1, 2 and back to 0; status 0 until the last press, then 2 (lost); score 65 334 (-202) to 65 366 (-170), the number the end screen prints. The cards read as cards - the tenth is `cc`, 14 of clubs, and the end screen names it. `verified:true` at the title, in the room and on the end screen, with the frame counter advancing throughout: a ROM that stops answering its input stops its counter, which is how a wedge shows up in numbers',
   },
   {
     name: 'an idle frame paints nothing',
-    how: "read the probe's paints (offset 48) and idle_frames (50), step 400 frames with no input, read again",
+    how: "read the probe's paints and idle_frames, step 400 frames with no input, read again",
     expect:
-      'idle_frames grows by the passes and paints does not move at all (measured: 400 passes, 400 idle frames, 0 paints, map_flush_bytes 0). The core reads the map mirror as rows in flight, so VRAM byte counts cannot answer this; the cartridge has to say',
-  },
-  {
-    name: 'a long run does not wedge',
-    how: "input({op:'set'}) presses over 200 presses with a 10-frame hold - the emulator takes 7 to 10 frames to deliver an edge, and a 3-frame hold measures a game that answers nothing - then frame({op:'verify'}), and read the probe's counters",
-    expect:
-      'verified:true at the title and in the room; the frame counter advancing all the way (measured 1 280 frames and 94 paints over 200 presses, 3 373 frames with the counter alive through 3 000 frames of held input); the message line changing - the decoded screens say YOU CANNOT DO THAT, TOO LATE TO AVOID - a ROM that stops answering its input stops its counter, which is how a wedge shows up in numbers. The end screen is not reached by this run, so this check does not claim it; the end screen wording is pinned by the host suite',
-  },
-  {
-    name: 'what the core will not read back, written down so no check leans on it',
-    how: "memory({op:'read', region:'system_ram', offset:0x171, length:75}) - the page the probe publishes for `game` - and compare with the probe's own numbers",
-    expect:
-      'the page reads as fill (0x00/0xFF) with stable out-of-range card ids, while the probe, read from inside the program, reports the numbers the screens draw. So the state is read from the probe (`state_*`, published by play.c through the pointer the screens draw from) and never out of WRAM. The pinned pages do read back truthfully: the probe at $D100, the staged map at $D200 (equal to VRAM cell for cell), the sprite page at $D000. Two more measured quirks: a map-page read taken mid-stream shows the rows on their way (17 to 77 cells), and a write-breakpoint search steps the emulator, so a press has to be held into the window it steps',
+      "idle_frames grows by the passes (401) and paints does not move at all (0), with map_flush_bytes 0 and the map still equal to VRAM. The core reads the map mirror as rows in flight, so VRAM byte counts cannot answer this; the cartridge has to say. This is the check for the port's first defect: the ROM repainting a settled screen five emulated frames a pass, at 94 paints for 200 presses, while the host suite's idle test - same code, no RAM layout - passed. The end screen is the one screen that never repaints, so the row stream a screen change starts has to finish on idle frames, and 0 rows owed after the last press is the same rule measured",
   },
   {
     name: 'a frame is cheap',
-    how: "frame({op:'timing', frames:300, warmup:30, window:60, input:...})",
+    how: "frame({op:'timing', frames:300, warmup:30, window:120, input:'0:start:2,20:right+a:120,200:left+b:80'}) over a run that plays",
     expect:
-      'mean well under 1 ms of a 16.7 ms frame (measured on the current ROM: 0.129 ms min, 0.163 ms mean, 0.166 ms p50, 0.179 ms p95, 0.203 ms p99, 0.445 ms max, contention.exclusive true); the gambatte core renders on the CPU, so gpuMs says there is nothing to time',
+      'mean 0.159 ms of a 16.7 ms frame (measured: 0.151 min, 0.159 mean, 0.156 p50, 0.163 p95, 0.196 p99, 0.78 max), three windows of 120 frames at 0.157, 0.157, 0.169, and contention.exclusive true, noisy false; the gambatte core renders on the CPU, so gpuMs says there is nothing to time',
   },
   {
     name: 'no flashing',
-    how: "frame({op:'flash', frames:900, input:..., flash:{minMotion:0.00005}}) over a run that plays - the bound is stated because one row a frame changes the picture slowly, and the default 0.0005 measures a nearly still screen as 'this run proves nothing'",
+    how: "frame({op:'flash', frames:900, warmup:2, steps:...}) over a run that plays - a schedule of 6-frame taps of A, B, left and right, each released for 6 frames, after a START press",
     expect:
-      "verdict:'ok' and checkOk:true - its 8 Hz full-screen control must fail, or the check proves nothing. Measured: 0 flashes in a second (red 0), 0 fields, no flicker, hardest two-frame rise 0.095, motion 0.00011. The input schedule is part of the check: the same 900 frames with nobody touching the pad measure 0.0001 and fail as 'the frames hardly change'",
+      "verdict:'ok' and checkOk:true - its 8 Hz full-screen control must fail, or the check proves nothing (measured: it does). 0 flashes in a second (red 0), 0 fields, no flicker, motion 0.0007, and the hardest two-frame rise 0.562, reported and bounded only by an explicit maxRise. The input schedule is part of the check: the same 900 frames on a schedule that holds buttons down - no edges, so no presses - measures 0.00044 and fails as 'the frames hardly change', which is the check's own guard against a still picture",
   },
 ];
 
-/* The emulator checks are run by hand, through romdev, because the emulator is an MCP session and
+/* The emulator checks are run through romdev, by hand, because the emulator is an MCP session and
    not a host process: `./gb/tools/gb.sh rom` prints this file, `gb/tools/gb.sh shot` decodes a
-   screenshot, and the numbers above are what the last run of that sequence measured on the ROM in
-   the tree. `status: 'FAILING'` is a measurement, not a wish: the check stays in the list so the
-   next run of the gate meets it. */
+   screenshot, and the numbers above are what the last run of that sequence measured on the ROM in the
+   tree. `status: 'FAILING'` is available to a check and is used by none of them now: the last time it
+   was, this file was describing a cartridge that did not deal a game, and the mark is how the next
+   session met it. A green check is not a check that stays green - the gate is run by running it. */
 
 const missing = [
   ...SOURCES.map((s) => join(gb, s)),
@@ -240,13 +260,16 @@ const manifest = {
   checks,
   notes: [
     'The link fills the header with rgbfix defaults, so `node gb/tools/patch_title.mjs` runs straight after it - title, ROM-only cart bytes, both checksums - and `--check` verifies a ROM without writing. gb.sh rom prints the manifest and verifies the ROM in the tree; a ROM that has not had the step fails there.',
-    'The build is deterministic: the same sources link to the same 32 768 bytes from either output path (measured: 033791c1b7725b3f... twice, unpatched), and the patched ROM in the tree is 83d6fff006aaedf0.... The header size byte $0148 is 0x00: 32 KB, the whole image.',
+    'The build is deterministic: the same sources link to the same 32 768 bytes from either output path (measured: 2deb87bd57c23cd3... twice, unpatched), and the patched ROM in the tree is e7c3691ebd55bf44.... The header size byte $0148 is 0x00: 32 KB, the whole image.',
     'gb/src/game is snes/src/game byte for byte: make -C gb/test sync-test proves it, and the mutant list is shared for the same reason. The build pre-flight lint reports C89 mid-block declarations in src/game - warnings, not errors: the engine is copied from the SNES port and is not edited here, and sdcc reports its own line numbers off by one, so the lint `file`/`line` for src/game are advisory.',
-    'output:"project" does not compile nested .c files, so the ROM is built from this manifest with output:"rom".',
-    'The tile pool is generated by tools/make_art.py and gated by tools/check_art.py; scoundrel.gb includes it. Measured: 114 of 256 tiles with ink, every string-literal character glyphable, every sprite tile below 128.',
-    "The pinned WRAM pages - staged_oam $D000, the probe $D100, the staged map $D200 - are above the linker's data because the .bss runs from $C171 to about $C9FF and the crt0 clears it at boot: gb_layout.h is the contract, the probe is the proof, and the DMA register at $FF46 reads $D0. The state is not pinned (an annotated __at pair gives the modules two objects, measured) and the probe publishes its numbers.",
+    'output:"project" does not compile nested .c files, so the ROM is built from this manifest with output:"rom". Every header is registered twice, as `<dir>/<name>` and bare `<name>`, because the build flattens the translation units; a header named once fails the build with "Can\'t open include file" naming the .c that included it.',
+    'The tile pool is generated by tools/make_art.py and gated by tools/check_art.py; scoundrel.gb includes it. Measured: 114 of 256 tiles with ink, every string-literal character glyphable, every sprite tile below 128 - one 4 KB tile block is shared by the BG and the sprites (LCDC 0x9b), so a sprite tile at 128 or above is a BG tile drawn as a sprite.',
+    "The pinned WRAM pages - staged_oam $D000, the probe $D100, the staged map $D300, the state $D800, the calling-convention report $DC00, the stack from $DFE0 - are above the linker's data, which measures from $C171 to about $C9FF and is cleared by the crt0 at boot. gb_layout.h is the contract, the probe is the proof, and the DMA register at $FF46 reads $D0.",
+    'The state is pinned on **both** halves - the definition and the extern - and the cartridge never spells `&game` outside the defining module, and never carries the state in a variable. That is not style: measured off the built ROM, in a module that only *declares* an `__at` global, `&symbol` compiles to a literal `ld de,$0`, and a `static` pointer variable\'s value folds to 0 at the next call. The bytes are in the disassembly - 11 00 00 where the defining module has 11 00 d8 - and the address of the state is a constant in every module that uses it, so `GS` is a cast of the pinned constant. ui.h is the write-up, and the checks "the state the cartridge plays is the state the engine dealt" and "the calling convention" are its proof.',
+    "sm83 packs a struct and the host compiler pads it: the two layouts agree while every field is naturally aligned and part company at the first uint16_t after an odd number of bytes (on this port `map_requeued`, 221 on the cartridge, 222 on the host). So the probe's field offsets are published by the cartridge in `off_probe`, in a table at a fixed byte, and every read on the emulator side goes through it. A pointer cast to an integer is truthful in the module that defines the symbol and nowhere else.",
     "The frame's VRAM traffic is a cycle budget, not a look: writes are honoured in STAT mode 0/1 and discarded in mode 2/3, and the window is 10 scanlines. One map row a frame (7 scanlines, in assembly) plus the DMA (1) plus arriving (2) is 10; the LY/STAT meters in the probe and the 0-cells map comparison are the gate.",
-    'The screenshots are read as text by tools/screen_text.mjs, which matches every 8x8 cell against assets/art.h. It is the check that sees a missing glyph and a number running off the edge: verified:true, a perfect staged map and correct tiles in VRAM are all true of a screen with holes in it.',
+    'The screenshots are read as text by tools/screen_text.mjs, which matches every 8x8 cell against assets/art.h. It is the check that sees a missing glyph, a number running off the edge, a screen that kept the rows of the screen before it, and a sprite sitting on the panel: verified:true, a perfect staged map and correct tiles in VRAM are all true of those screens. A cell it prints as `<n>` is a tile outside the font - a card face in the room, or a sprite that belongs to another screen.',
+    "The seed on the cartridge is derived from the frame the START press lands on, so a cart run cannot be replayed on the host by seed - the host suite re-deals from `seed_of(0)`. The cart numbers above are the frame-361 run, reproducible from the same script. The 4 964 the cart adds up to is the numeric form of what the rules suite asserts structurally: `test_the_deck_holds_every_card_once`, and `cards_in_play` - a dealt game's deck, room and engagement list together are the 44 cards.",
     `The scenarios the suites share are ${scenarios}.`,
     `The engines compared by sync-test are ${engine.snes} and ${engine.gb}.`,
   ],

@@ -285,8 +285,10 @@ that fix, the gate that sees it, and the two layout lies it uncovered.
       and probe-state checks each fail on the broken builds, loudly.)
 - [x] The layout contract, measured rather than assumed. (Done: the pinned pages moved to `$D000`/
       `$D100`/`$D200` above the `.bss`, whose measured extent is `$C171..$C9FF`.)
-- [ ] The state the cartridge plays. (Not done: it was never dealt. The record and the hypothesis are
-      below, and `state_deck_sum == 946` is the check that says when it is fixed.)
+- [x] The state the cartridge plays. (Closed in **Phase 9**, where the hypothesis below is withdrawn:
+      what failed to cross a module boundary was the **address of a global**, not the arguments. The
+      check is the two card sums adding to **4 964** — not `946`, which is `0+1+…+43` and fails a game
+      that is dealt correctly.)
 
 ### The record
 
@@ -332,6 +334,84 @@ The Phase 7 numbers that are read back from the cartridge through the probe, the
 and screenshots — the cursor's four sprites, one DMA per frame, an idle frame painting nothing, the
 mutation gate, the suites — stand.
 
+## Phase 9 — the state that was never dealt, closed
+
+Phase 8 left one row `FAILING`: the cartridge rendered a state no engine had written. That row is
+closed, and so are two screen defects the same gate found. The toolchain did not change and nothing
+was installed: romdev's WASM SDCC (sm83) and gambatte, as before.
+
+- [x] Root-cause the undealt state, in the bytes. (Done, by disassembly. Two stacked defects: **a plain
+      cross-translation-unit data global is not resolved by this link** — the defining module played
+      its own `.bss` object at `$C171` and every referencing module played an object at `$0000`, the
+      program bytes; and, after pinning, **`&symbol` compiles to a literal `ld de,$0` in a module that
+      only _declares_ an `__at` global** (bytes `11 00 00` where the defining module has `11 00 d8`),
+      and a `static T *g`'s value folds to 0 at the next call. The calling convention itself is sound:
+      the first argument in `de`, the rest on the stack at `sp+4`.)
+- [x] Fix it and measure the dealt game on the cartridge. (Done. The state is pinned at `$D800` on the
+      definition and the `extern` both, and the cartridge spells its address as the pinned **constant**
+      — `GS` in `ui.h` — never `&game` outside the defining module, never in a variable. Measured:
+      health 20, deck 40, room 4, status 0, deck_sum 4 689 + room_sum 275 = **4 964**, room
+      `42 08 c4 05`.)
+- [x] Prove the convention on a page of its own. (Done: `calltest.c`'s report at `$DC00`, defined in a
+      module nothing else includes — a global a second module only declares is read from `$0000`, which
+      is what made the first version of the report answer zeros. Measured `a` 4 660, `b` 222,
+      `p` `$D800`, `done` 1.)
+- [x] Make the probe self-describing, so nothing on the emulator side counts bytes. (Done:
+      `off_probe[31]` at a fixed byte, 16-bit entries, every asserted field in it — sm83 packs, gcc
+      pads, and an 8-bit table truncated the offset 267 to 11.)
+- [x] The end screen owns its screen, and names the killer. (Done: `paint_over` blanks rows 3..16 and
+      draws the message. It had been blanking 3..15, drawing no message, so the panel said the run was
+      over over the room's engagement list, help rows and the previous press's message — and the card
+      that ended the run was nowhere on the screen that says why.)
+- [x] The cursor is the room's, and only the room has one. (Done: `draw_cursor` runs at the screen
+      change, where its guard hides the four sprites on any other screen. It was the only code that
+      wrote them, the room the only screen that called it, and the frame DMAs the staged sprite table
+      every frame — so the box sat on the game-over panel at the card band, forever, on the one screen
+      that never repaints.)
+- [x] The row stream a screen change starts is paid off on idle frames, and asserted. (`screen_rows_dirty`
+      is 0 after the last press of a run, on the host and on the cartridge. The end screen never
+      repaints, so the frames that finish its 18 rows are the idle ones: "an idle frame paints
+      nothing" and "the last screen is whole" are one rule read from two sides, and only the second is
+      a player's claim.)
+- [x] The emulator gate, with no `FAILING` row. (Done: 18 checks, every expected number a measurement
+      off the ROM in the tree.)
+- [x] Docs to measured truth. (Done: `gb/README.md`, this phase, `gb_layout.h`, `ui.h`, the manifest.)
+
+### The record
+
+| Gate                                    | Result on the current ROM (`e7c3691e…`, 32 768 bytes)                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make -C gb/test test`                  | rules **153 580**, screens **510** (a run that ends names the card that killed the player and keeps none of the room's rows; the cursor is a box in the room and gone at the title and the end; a screen change streams to 0 rows owed), scenarios **878**, engine sync **8 files**                                                                                                                                                                       |
+| `node gb/tools/mutate.mjs`              | **159 mutants: 159 killed, 0 survived, 0 unapplied**; the tree unchanged by the run                                                                                                                                                                                                                                                                                                                                                                       |
+| `python3 gb/tools/check_art.py`         | `ART OK: 114/256 tiles with ink`, every sprite tile below 128, every literal drawable                                                                                                                                                                                                                                                                                                                                                                     |
+| `node gb/tools/gb_rom.mjs`              | manifest + **18** emulator checks, none `FAILING`, then `patch_title.mjs --check`: **ok**, header checksum `0x04`, global `0xa0c8`                                                                                                                                                                                                                                                                                                                        |
+| the link, twice, to two paths           | identical bytes both times: `2deb87bd57c23cd3…` unpatched; the patched ROM in the tree `e7c3691ebd55bf44…`                                                                                                                                                                                                                                                                                                                                                |
+| the layout probe at `$D100` (512 bytes) | magic `0x5C4B`, `probe_size` **313**, state **75**, `game_status_t` **1**, `sizeof(void *)` **2**, offsets `0,1,2,15,16,20,21,65,66,67,69,70,71,74`, probe `$D100`, `staged_oam` `$D000`, map `$D300` (declared and published the same), `game` `$D800` = `state_ptr` `$D800`, `state_boot_match` **1**; the DMA register reads **`$D0`**                                                                                                                 |
+| the state, published and read back      | health 20, deck 40, room 4, status 0, engaged 0, seed 361, score 65 334 (−202), deck_sum **4 689**, room_sum **275**, total **4 964** — and the state's own page (`$D800`, `system_ram` + `0x1800`) decoded at the probe's offsets agrees with every one of them, room `42 08 c4 05` = 4♦ 10♥ 6♣ 5♠. At the title, before a game exists, the page is power-up fill and the published numbers are 255s: the gate asserts the dealt numbers **after** START |
+| the calling-convention page at `$DC00`  | `a` **4 660** (`0x1234`), `b` **222** (`0xDE`), `p` **`$D800`**, `done` **1**                                                                                                                                                                                                                                                                                                                                                                             |
+| VRAM map vs staged map                  | **0 cells** at the title, in the room, on the end screen and after 400 idle frames, with **0 rows owed** at each mark (18 rows are owed by the frame that changes a screen, and the flush pays one a frame)                                                                                                                                                                                                                                               |
+| the frame's blanking meters             | `map_start_ly 146`, `map_end_mode 1`, `dma_mode 1`; over 400 idle frames `map_dropped`, `map_requeued`, `dma_illegal` and `paints` each grew by **0**, `map_flush_bytes` 0                                                                                                                                                                                                                                                                                |
+| the cursor                              | room: `y 56/88, x 8/40, tiles 12,13,14,15`; title and end screen: all four **Y bytes 0** (measured on the end screen `0 8 12 0, 0 40 13 0, 0 8 14 0, 0 40 15 0`)                                                                                                                                                                                                                                                                                          |
+| a scripted playthrough                  | **ten presses to the end of a run**: health 20, 20, 14, 14, 20, 12, 12, 12, 6, 0; deck 40 → 31; room 4→3→2→refill; engaged 1→2→0; status 0 until the tenth, then **2**; score −202 → **−170**. The tenth card is `cc` = 14♣, and the end screen reads `THE 14C HITS YOU / FOR 6`                                                                                                                                                                          |
+| `node gb/tools/screen_text.mjs`         | title, room and end screen decode with **every cell matching an art tile**; the end screen says YOU WERE SLAIN, SCORE -170, HEALTH LEFT 0, MONSTERS LEFT 170, SEED 361, the killer, PRESS START — with no room row left under it, and no cursor sprite on it                                                                                                                                                                                              |
+| the widest line                         | **20 columns**, the screen: 17 at the title, 20 in the room and at the end of the playthrough (it read 23 while the state was the program: `HEALTH 201/20 DECK 255`)                                                                                                                                                                                                                                                                                      |
+| `frame({op:'timing'})`                  | 300 frames of a scripted run: **0.159 ms mean**, 0.151 min, 0.156 p50, 0.163 p95, 0.196 p99, 0.78 max, windows 0.157/0.157/0.169; `contention.exclusive:true`, `noisy:false`; `gpuMs` "this gb core renders on the CPU"                                                                                                                                                                                                                                   |
+| `frame({op:'flash'})`                   | 900 frames over a tap schedule (A, B, left, right: 6 down, 6 up): `verdict:'ok'`, `checkOk:true`, 0 flashes, 0 fields, no flicker, rise 0.562, motion **0.0007** at the **default** bound; its 8 Hz control fails as it must. A schedule that holds buttons down (no edges) measures 0.00044 and fails as "the frames hardly change" — the check's own guard, so the schedule is part of the check and the bound is not overridden                        |
+
+### What this phase corrected in the record before it
+
+- Phase 8's `FAILING` state row is closed, and its hypothesis — "a pointer reaching `create_game`
+  mangled" — is **wrong and withdrawn**. Arguments cross modules fine (`calltest` measures them); what
+  did not cross was the _address of a global_, and the fold is in the compiler, not the caller.
+- The `946` several checks and comments asked for is **wrong**: it is `0+1+…+43`, the sum of a deck
+  whose ids are indices. Card ids are packed `suit << 6 | (rank - 2)`, and a dealt game's deck plus
+  room sums to **4 964**. A gate written against 946 fails a game that is dealt correctly.
+- "The core will not read the state's page back" is withdrawn. It was true of the linker's object at
+  `$C171` and of a pointer folded to `$0000` — a page the program was not writing. The pinned page at
+  `$D800` reads back and decodes to what the probe publishes, and the gate now reads both.
+- Phase 7's "Playable game: Yes" is restored, on the row above: a scripted run reaches the end screen
+  on the cartridge, and the end screen's numbers are the engine's.
+
 ## Known, and open
 
 - **A seed prints as a signed number.** The end screen draws `SEED -5585` where the title drew
@@ -340,24 +420,19 @@ mutation gate, the suites — stand.
   cartridge runs — and the string is the port's, not the rules'. Cosmetic, and named rather than
   hidden.
 - **No symbol table.** The WASM build emits none, so routine names are not available and the layout
-  is carried by the probe instead: 112 functions and 10 179 bytes are recorded by a function scan, and
-  no check names a routine. A toolchain that emitted `.sym` would let the GB gate assert like the SNES
-  port's `sym2luna.py` does.
-- **The cartridge plays a state that was never dealt** (Phase 8). The screens render, and render
-  `HEALTH 201/20 DECK 255`, `TAKEN 255`; the probe — read through the pointer the screens draw from —
-  agrees, and no write reaches the page the probe publishes for `game`. The host suite, same code and
-  seed, prints `HEALTH 20/20 DECK 40`. The gate that sees it is the probe's `state_deck_sum` (946 for
-  a dealt deck) beside the decoded screenshot; the diagnosis (a pointer reaching `create_game`
-  mangled, the only engine entry with a pointer and a 32-bit argument) is unproven and is the next
-  session's first move. Until it is fixed, the Game Boy port is **not playable**, and Phase 7's
-  "Playable game: Yes" is withdrawn.
-- **The core's readback is limited, and the gate is written around it.** The pinned pages read back
-  truthfully — the probe at `$D100`, the staged map at `$D200` (cell for cell equal to the map in
-  VRAM), the sprite page at `$D000`. The state's page does not: it reads as fill with stable
-  out-of-range card ids, so the state's numbers are published by the program, never read out of WRAM.
-  A map-page read taken mid-stream shows the rows on their way (17 to 77 cells), so the gate reads it
-  after the frames settle; a `breakpoint({op:'write'})` search steps the emulator, so a press has to
-  be held into the window it steps; and an input edge takes the core 7 to 10 frames, so a scripted
-  run holds each press 10. Every ROM-side claim comes from the probe, a decoded screenshot, the DMA
-  register, OAM, VRAM, `frame({op:'verify'})` — and the probe is the only channel for "is the game
-  painting?", because nothing else will answer it.
+  is carried by the probe instead. `includeSymbols:true` returns the ASxxxx map as text (201 entries)
+  and its "defined in module" column is not reliable; no check names a routine. A toolchain that
+  emitted `.sym` would let the GB gate assert like the SNES port's `sym2luna.py` does.
+- **One published field has two spellings, and the cartridge's answer for the member is one byte off
+  its own offset.** `GS->player.attached_count` reads a byte above the offset the same compiler
+  publishes for that member (`off[3]`). The screens draw the member, the decoded screenshot is their
+  gate, and `TAKEN 0` matches the page, so the drawing is not known-broken; the numbers the emulator
+  gate trusts are the offset ones. `state_attached` and `state_attached_byte` are published side by
+  side so the disagreement stays visible.
+- **The core's readback has shapes the gate is written around.** A map-page read taken mid-stream
+  shows the rows on their way (17 to 77 cells), so the gate reads after the frames settle; a
+  `breakpoint({on:'write'})` search steps the emulator from the current state, so a press has to be
+  held into the window it steps; an input edge takes the core 7 to 10 frames, so a scripted run holds
+  each press 12; and `frame({op:'verify'})` counts pixels, so it is true of a screen with holes in
+  it, a number off the edge, and a sprite from another screen on top. Every ROM-side claim comes from
+  the probe (read through its own offsets), a decoded screenshot, the DMA register, OAM and VRAM.

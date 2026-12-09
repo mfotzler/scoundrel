@@ -20,6 +20,7 @@
 */
 
 #include "src/ui/gb/ui.h"
+#include "src/ui/gb/calltest.h"
 
 #include "assets/art.h"
 #include "gb_hardware.h"
@@ -41,7 +42,7 @@
    all fill, and no write to $CA00 happened in 30 frames from boot. Two objects, one of them real.
    So the state lives where the linker puts it, and `probe.game_addr` is where a manifest reads it:
    the address is published, not asserted. */
-game_state_t game;
+GB_AT(STATE_RAM) game_state_t game;
 
 /* The layout report, pinned where the emulator checks read it. The offsets come off the state the
    game is played through - the subtraction `offsetof` is defined with - and the sizes are the
@@ -58,12 +59,25 @@ static uint16_t field_offset(const uint8_t *field)
     return (uint16_t)(field - (const uint8_t *)&game);
 }
 
+/* The same trick on the probe's own page: the byte distance from the page's first byte to a field is
+   that field's offset, and the compiler computes it, so the emulator reads the fields where this
+   build put them rather than where a table in a comment says they are. It matters: SDCC's sm83 port
+   packs a struct and the host compiler pads it, and the two layouts part company at the first
+   `uint16_t` that follows an odd number of bytes - `map_requeued`, at 221 on the cartridge and 222
+   on the host - so a host-computed offset table reads the whole tail a byte low. Measured: a state
+   at health 20 read back as 201, which is the byte `0xC9` next door. */
+static uint16_t probe_offset(const uint8_t *field)
+{
+    return (uint16_t)(field - (const uint8_t *)&probe);
+}
+
 void ui_probe_report(void)
 {
     if (probe.magic != PROBE_MAGIC) {
         probe.magic = PROBE_MAGIC;
         probe.state_size = (uint16_t)sizeof(game_state_t);
         probe.status_size = (uint16_t)sizeof(game_status_t);
+        probe.probe_size = (uint16_t)sizeof(layout_probe_t);
         /* The offsets, taken off the real state: the same subtraction `offsetof` is defined with,
            spelled on the object, because SDCC's front end will not fold the null-pointer form into a
            `_Static_assert`. The `player.` on the first four is the reason to do it this way at all:
@@ -93,6 +107,40 @@ void ui_probe_report(void)
         probe.map_bytes = MAP_RAM_BYTES;
         probe.oam_shadow = OAM_SHADOW_RAM;
         probe.oam_src_addr = (uint16_t)staged_oam;
+        /* The page's own offsets, so the emulator reads this build's layout and not a table that
+           goes stale the day a field is added: sm83 packs where the host compiler pads, and the two
+           part company at the first uint16_t on an odd byte. */
+        probe.off_probe[0] = probe_offset((const uint8_t *)&probe.frames);
+        probe.off_probe[1] = probe_offset((const uint8_t *)&probe.paints);
+        probe.off_probe[2] = probe_offset((const uint8_t *)&probe.widest);
+        probe.off_probe[3] = probe_offset((const uint8_t *)&probe.idle_frames);
+        probe.off_probe[4] = probe_offset((const uint8_t *)&probe.map_start_ly);
+        probe.off_probe[5] = probe_offset((const uint8_t *)&probe.map_end_mode);
+        probe.off_probe[6] = probe_offset((const uint8_t *)&probe.map_dropped);
+        probe.off_probe[7] = probe_offset((const uint8_t *)&probe.map_requeued);
+        probe.off_probe[8] = probe_offset((const uint8_t *)&probe.state_health);
+        probe.off_probe[9] = probe_offset((const uint8_t *)&probe.state_deck_length);
+        probe.off_probe[10] = probe_offset((const uint8_t *)&probe.state_deck_sum);
+        probe.off_probe[11] = probe_offset((const uint8_t *)&probe.probe_size);
+        probe.off_probe[12] = probe_offset((const uint8_t *)&probe.game_addr);
+        probe.off_probe[13] = probe_offset((const uint8_t *)&probe.map_addr);
+        probe.off_probe[14] = probe_offset((const uint8_t *)&probe.state_ptr);
+        probe.off_probe[15] = probe_offset((const uint8_t *)&probe.off);
+        probe.off_probe[16] = probe_offset((const uint8_t *)&probe.row_dirty);
+        probe.off_probe[17] = probe_offset((const uint8_t *)&probe.map_flush_bytes);
+        probe.off_probe[18] = probe_offset((const uint8_t *)&probe.map_ram);
+        probe.off_probe[19] = probe_offset((const uint8_t *)&probe.oam_src_addr);
+        probe.off_probe[20] = probe_offset((const uint8_t *)&probe.probe_addr);
+        probe.off_probe[21] = probe_offset((const uint8_t *)&probe.state_attached_byte);
+        probe.off_probe[22] = probe_offset((const uint8_t *)&probe.state_room_length);
+        probe.off_probe[23] = probe_offset((const uint8_t *)&probe.state_seed);
+        probe.off_probe[24] = probe_offset((const uint8_t *)&probe.state_status);
+        probe.off_probe[25] = probe_offset((const uint8_t *)&probe.state_attached);
+        probe.off_probe[26] = probe_offset((const uint8_t *)&probe.state_engaged);
+        probe.off_probe[27] = probe_offset((const uint8_t *)&probe.state_room_sum);
+        probe.off_probe[28] = probe_offset((const uint8_t *)&probe.state_score);
+        probe.off_probe[29] = probe_offset((const uint8_t *)&probe.state_size);
+        probe.off_probe[30] = probe_offset((const uint8_t *)&probe.status_size);
         /* The compiler's own answer for where the pinned objects ended up. A placement annotation
            it ignored leaves the object in .bss and nothing in the object file says so; this does. */
         probe.game_addr = (uint16_t)&game;
@@ -318,6 +366,14 @@ static void probe_clear(void)
 void ui_run(void)
 {
     probe_clear();
+    /* One probe of the link, before the game starts: a function in its own translation unit,
+       handed three arguments spelled as constants, keeping what it was handed. The probe publishes
+       the answers, and the emulator reads them. See calltest.c. */
+    calltest((uint16_t)0x1234u, (uint32_t)0x00DEu, &game);
+    /* The layout first, then the game: the report fills the offset tables the frame loop publishes
+       the state through, and a first frame that published from a zeroed table would read the state's
+       first byte for every field. */
+    ui_probe_report();
     play_boot(&game);
     for (;;) {
         /* The loop is frame-synchronized by screen_flush(), which waits for a vblank before it

@@ -30,32 +30,51 @@
    `DECK 255` does not fit: the line asks for 23 columns of a 20-column screen, and `widest_line`
    says 23.
 
-   So the pinned pages start at **$D000**: above the .bss's measured end with 1 KB of margin, and
-   below the stack (a breakpoint caught SP at $DFE7, so $DFE0 down belongs to it). The boundary stays
-   a measurement, not an assumption, and what measures it is the probe's state numbers against the
-   rules - a dealt game is health 20, deck_length 40, room_length 4 - beside the screenshot.
+   So the pinned pages start at **$D000**: above the .bss's measured end, and below the stack (a
+   breakpoint caught SP at $DFE7, so $DFE0 down belongs to it). The boundary stays a measurement, not
+   an assumption, and what measures it is the probe's state numbers against the rules - a dealt game
+   is health 20, deck_length 40, room_length 4, and the deck's and room's card ids sum to 4 964 -
+   read beside the decoded screenshot. (4 964 is the 44 packed card bytes, `suit << 6 | (rank - 2)`,
+   each counted once: the deck's and room's lengths together are 44 and their bytes add to
+   4 964. Measured on the cartridge at a dealt room: deck 4 689 + room 275. The number an
+   emulator check asserts is this one; the 946 an earlier draft of this file asked for is
+   0+1+..+43, which is the id list a deck would have if ids were indices, and they are not: the same
+   check written against 946 fails a game that is dealt correctly.)
 
-     $C000-$C9FF  WRAM0: the linker's .data/.bss (the text buffers, the snapshot, the counters, the
-                  state), measured from $C171 to about $C9FF, cleared by the crt0 at boot
+     $C000-$C9FF  WRAM0: the linker's .data/.bss (the text buffers, the snapshot, the counters),
+                  measured from $C171 to about $C9FF, cleared by the crt0 at boot
      $C100-$C19F  shadow_oam - the runtime's, page aligned for the DMA (gb_runtime.c). The linker's
                   .bss is allocated across this page, so nothing this port relies on may live here
      $D000-$D09F  staged_oam - the port's DMA source: the sprite bytes the screens stage, page
                   aligned for the DMA's page latch, and above the linker's data
-     $D100-$D1E7  the layout probe (ui.c): the layout as the compiler built it, and the frame's
-                  account - 231 bytes, the size the compiler measured, read back as `sizeof`
-     $D200-$D5FF  the staged BG map: 32x32 tile numbers (screen.c)
-     $D600-$DDFF  free
+     $D100-$D2FF  the layout probe (ui.c): the layout as this compiler built it - including the
+                  page's own field offsets, at a fixed byte - and the frame's account. 512 bytes are
+                  reserved for it; the assert says so when a field outgrows the page
+     $D300-$D6FF  the staged BG map: 32x32 tile numbers (screen.c)
+     $D700-$D7FF  free
+     $D800-$D84A  the game state (ui.c, pinned on both halves: see below)
+     $D84B-$DBFF  free
+     $DC00-$DC0A  the calling-convention probe (calltest.c): what its own function was handed
+     $DC0B-$DDFF  free
      $DFE0-$DFFF  the stack
 
-   The game state is **not** pinned, and that is deliberate: `__at` is sound only for a variable one
-   translation unit touches. Annotating the definition and the header's `extern` - SDCC makes the
-   pair match, so the annotation cannot be dropped from one of them - leaves the modules disagreeing
-   about where the object is: measured, the annotated definition reported $CA00 while the object the
-   program played sat at $C9xx, the pinned page stayed all fill, and a write breakpoint on it found
-   nothing in 30 frames from boot. Two objects, one of them real, and a manifest reading the dead
-   one. So the state lives where the linker puts it, inside the region above, and the probe
-   publishes the numbers a playthrough needs (`state_health` and its three neighbours), filled by
-   play.c through the pointer the screens draw from.
+   The game state **is** pinned, and that is not a style choice: **a plain cross-translation-unit
+   data global is not shared by this link.** With `game` a bare global defined in `ui.c`, the module
+   that defines it played its own .bss object at $C171 - cleared by the crt0, reading health 0 -
+   while the modules that reference it played an object of the linker's making, whose bytes were
+   never written: the screens drew `HEALTH 201/20 DECK 255`, `TAKEN 255` and an all-`0xFF` room, and
+   asked for 23 columns of a 20-column screen. Annotating both halves - the definition in `ui.c` and
+   the `extern` in `ui.h` - makes the address a compile-time constant in every module, so there is
+   nothing left to resolve at link time, and that is the same mechanism the sprite page, the probe
+   and the staged map have always relied on. `probe.game_addr` (ui.c spelling `&game`) beside
+   `probe.state_ptr` (play.c spelling `&game`, the pointer it hands the engine) is the check that the
+   two halves are one object. Measured on the pinned build, both answer $D800, and the screens answer
+   `HEALTH 20/20 DECK 40` with the room's faces drawn as Q-clubs, J-diamonds, 6-clubs and 3-spades.
+
+   A page outside the linker's data is also outside the crt0's boot clear, so nothing in it starts at
+   zero: `probe_clear` zeroes the probe's page at boot (a counter the frame loop *increments*
+   otherwise accumulates out of WRAM's power-up fill and reports 32 767 for a run that dropped
+   nothing), and the state's page is written whole by `create_game` before anything reads it.
 
    A scripted playthrough therefore asks the cartridge rather than the memory map: the probe's state
    numbers are the state, the decoded screenshot is the screen, and the rules say what both have to
@@ -92,9 +111,50 @@
 #define OAM_SRC_RAM 0xD000u
 #define OAM_SRC_BYTES 160u
 
-/* The staged BG map: the 32x32 tile map the screens write and screen_flush uploads. */
-#define MAP_RAM 0xD200u
+/* The calling-convention probe's page (calltest.c): one page, pinned, for a module that reports
+   into it and reads out of it. The probe's fields are **not** in the layout probe, and that is the
+   rule the state's history taught: on this link a data global crosses a module boundary only as a
+   pinned address, so a module's own report lives on its own page, at an address the gate knows.
+   Free space between the state ($D800, 75 bytes) and the stack ($DFE0). */
+#define CALLTEST_RAM 0xDC00u
+
+typedef struct {
+    uint8_t a[2];  /* what arrived as the uint16_t argument: the caller spells 0x1234 */
+    uint8_t b[4];  /* what arrived as the uint32_t: the caller spells 0x000000DE */
+    uint8_t p[3];  /* what arrived as the game_state_t *: the caller spells the state's page, $D800,
+                      as three bytes - a generic pointer on this port is a page and an address */
+    uint8_t done;  /* the call happened, and this page is a measurement, not the power-up's fill */
+} layout_calltest_t;
+
+/* The staged BG map: the 32x32 tile map the screens write and screen_flush uploads. The probe's
+   page is 512 bytes because the probe is a diagnostic surface that grows, and a probe that outgrows
+   its page is a `_Static_assert` failure in the build - which is the right place to find it. */
+#define MAP_RAM 0xD300u
 #define MAP_RAM_BYTES (32u * 32u)
+#define PROBE_PAGE_BYTES 512u
+
+/* The game state, pinned - and this one is not a preference. **A plain cross-translation-unit data
+   global is not resolved by this link: the referencing modules get address $0000.** Measured off the
+   built ROM: `ui.c`, which defines `game`, reported `&game` as `$C171` (its own .bss, cleared by the
+   crt0, reading health 0), while `play.c` reported `&game` as `$0000` - the cartridge's own program
+   bytes. Every engine call therefore handed the state's address as ROM address zero, where a write
+   is ignored and every read returns the same byte forever: the screens drew `HEALTH 201/20 DECK 255`
+   (201 is `0xC9`, a `ret` in the program, 255 is `0xFF` padding), `state_deck_sum` was 60 890 (44
+   bytes of `0xFF`), and no write to `$C171` was found in 240 frames from boot - not even the crt0's
+   .bss clear, which is a second measurement pointing the same way. The engine's predicates - one
+   pointer argument - answered the buttons, because a predicate reading code answers *something*, and
+   the messages the code page produced read plausibly ("TOO LATE TO AVOID"), which is how this survived
+   a scripted playthrough, 94 paints, `verified:true` and a decoded screenshot.
+
+   Cross-module *functions* and `__at`-pinned objects are immune: a call target and an annotated
+   address are compile-time constants in every module, so nothing has to be resolved at link time.
+   That is why the sprite page, the probe and the map always worked, and the state never did. So the
+   state is annotated on **both** halves - the definition in `ui.c` and the `extern` in `ui.h` - and
+   `probe.game_addr` (ui.c's `&game`) beside `probe.state_ptr` (play.c's pointer) is the check: they
+   are the same symbol through two translation units, and the day they differ the link gave the
+   program two objects for one name. */
+#define STATE_RAM 0xD800u
+#define STATE_RAM_BYTES 256u
 
 /* The state's byte offsets, as numbers, because the emulator checks read them as numbers.
 
@@ -163,8 +223,44 @@ _Static_assert(sizeof(game_status_t) == 1u, "SDCC's 8-bit ports make an enum one
 
 typedef struct {
     uint16_t magic;
+
+    /* The page's own field offsets, filled at boot by `probe_offset` (ui.c), and the reason the
+       emulator can read this page at all: **SDCC's sm83 port packs a struct and the host compiler
+       pads it.** The two layouts agree byte for byte while every field is naturally aligned and part
+       company at the first `uint16_t` that follows an odd number of bytes - on this port
+       `map_requeued`, at 221 on the cartridge and 222 on the host - so every field after it sits one
+       byte lower in the cartridge than in a host `offsetof` table, and a table written in a comment
+       is stale the day a field is added. That is not a hypothetical here: the probe's published
+       state numbers read as a scribbled page for a whole session - `state_health` answering 201
+       (`0xC9`, the byte next door) for a state at 20 - and the writes were landing all along, one
+       byte below the reads.
+       So the block sits at a fixed, known place - right after `magic`, where an array needs no
+       padding on either compiler - and every other field is read through it:
+         0 frames            1 paints            2 widest           3 idle_frames
+         4 map_start_ly      5 map_end_mode      6 map_dropped      7 map_requeued
+         8 state_health      9 state_deck_length 10 state_deck_sum  11 probe_size
+         12 game_addr         13 map_addr          14 state_ptr       15 off (the state's own
+                                                                       offsets, below)
+         16 row_dirty         17 map_flush_bytes 18 map_ram         19 oam_src_addr
+         20 probe_addr         21 state_attached_byte
+         22 state_room_length  23 state_seed      24 state_status    25 state_attached
+         26 state_engaged      27 state_room_sum  28 state_score     29 state_size
+         30 status_size
+       Every field the gate asserts is in the table: nothing on the emulator side derives an offset
+       by counting bytes in a struct this compiler packs its own way, which is how a published
+       `room_sum` got read as the `score` and back again.
+       A field the gate needs that is not in the list gets added to the list; a comment's number
+       never is. The entries are 16-bit, and that is measured: the page passed 255 bytes the day the
+       state's numbers went in, and a `uint8_t` table truncated `probe_size`'s offset - 267 came back
+       as 11 - so every field the gate read past it was read in the wrong place, which is what made a
+       working page read as a scribbled one for a whole session. */
+    uint16_t off_probe[31];
     uint16_t state_size;
     uint16_t status_size;
+    uint16_t probe_size;         /* sizeof(layout_probe_t) as **this** compiler measured it - the
+                                    number that says how big the page the gate reads has to be, and
+                                    the reason the page's size is not a guess: sm83 packs this struct,
+                                    so the host's answer is not the cart's. */
     uint16_t off[14]; /* the OFF_* list, in its order */
     uint16_t map_ram;
     uint16_t map_bytes;
@@ -270,13 +366,63 @@ typedef struct {
     uint16_t state_deck_length;  /* g->deck_length */
     uint16_t state_room_length;  /* g->room_length */
     uint16_t state_seed;         /* the seed's low 16 bits the game was dealt from */
-    uint16_t state_deck_sum;     /* the sum of the live deck's card ids: a dealt deck of 44 cards is
-                                    946 (0+1+..+43), an untouched one is 44 copies of whatever WRAM
-                                    came up with - which is how a scripted playthrough tells a dealt
-                                    game from a page that was never written */
+    uint16_t state_deck_sum;     /* the sum of the live deck's card ids. With `state_room_sum` below
+                                    it is the statement "the cartridge is playing a dealt game": a
+                                    dealt deck of 44 cards is 4 964 (the 44 packed card bytes, each
+                                    counted once), and a page nobody wrote is 44 copies of whatever
+                                    WRAM came up with - measured, 60 890, which is 44 bytes of 0xFF.
+                                    Measured at a dealt room on the cartridge: 4 689, with the room's
+                                    275, for the deck's 40 and the room's 4 cards */
     uint16_t state_status;       /* game_status_t: 0 in progress, 1 won, 2 lost */
-    uint16_t state_attached;     /* player.attached_count */
+    uint16_t state_attached;     /* player.attached_count, spelled as the member: `GS->player.attached_count` */
+    uint16_t state_attached_byte;
+                                 /* the same field, spelled as the byte at the offset the probe
+                                    publishes for it (`off[3]`, which ui.c computes off the object at
+                                    boot). Two spellings of one field, published side by side,
+                                    because they disagree on the cartridge: the member reads the byte
+                                    one above the offset the same compiler publishes for the same
+                                    member. The screens read the member (the HUD's `TAKEN`), the
+                                    decoded screenshot proves what they show, and a diagnostic that
+                                    shares the drawing's defect is worth nothing - so the number the
+                                    gate reads is the byte, and this pair is how that was found. */
     uint16_t state_engaged;      /* engaged_count */
+    uint16_t state_room_sum;     /* the sum of the live room's card ids: with state_deck_sum it adds
+                                    to 4 964, which is the statement "the 44 cards were dealt out
+                                    once, into this deck and this room" - the check that the cartridge
+                                    plays a dealt game and not a page of power-up fill. Measured 275
+                                    for the room `42 08 c4 05`, the seed 361's opening four */
+    uint16_t state_score;        /* game_score_t, the two's-complement bits: the score is the number
+                                    a run ends on, and the end screen prints it */
+    /* The page's own field offsets, published by the cartridge at boot: see `off_probe`, at the
+       front of the page, where the layout argument for them is written. */
+    /* The state as play.c spells it, and the agreement between the two spellings in the cart:
+       `state_ptr` is the literal the compiler emits for the pinned constant (measured: $D800), and
+       `state_boot_match` says the pointer `ui.c` handed `play_boot` - `&game`, folded by the
+       compiler - was the same object. `state_ptr_size` is `sizeof(void *)`, which on this port is
+       three: a page byte and the address, so a near $D800 is the bytes `00 d8 00`.
+       The three fields are the record of the port's last defect, and the disassembly is what closed
+       it: the state's page was pinned, published, writable, and never touched, because in the module
+       that only *declares* an `__at` symbol the expression `&symbol` compiles to a literal zero, and
+       so does a static pointer variable's value at the next call. The pointer that reaches the
+       engine is therefore a constant in every module, and these fields are how a cartridge is asked
+       what it is playing. */
+    uint8_t state_boot_match;
+    uint8_t state_ptr_size;
+    uint16_t state_ptr;          /* the literal address play.c is playing: `(uint16_t)(uintptr_t)GS`,
+                                    the pinned constant cast to the pointer type, beside `game_addr`,
+                                    which ui.c computes as `&game`. They are one symbol through two
+                                    translation units, and the day they disagree the link gave the
+                                    program two objects for one name. That happened twice, and the
+                                    screens said so the same way both times - `HEALTH 201/20 DECK 255`
+                                    (201 is `0xC9`, `TAKEN 255` is `0xFF`), an all-`0xFF` room, and a
+                                    line 23 columns wide on a 20-column screen: the numbers were the
+                                    cartridge's own program, read from address zero, where a write is
+                                    ignored. The first time, the state was a plain cross-module
+                                    global and the referencing module got address $0000. The second
+                                    time, both halves carried `GB_AT(STATE_RAM)`, `game_addr` answered
+                                    the pin, and the module that only *declares* the symbol still
+                                    folded `&game` - and a static pointer variable's value - to a
+                                    literal `ld de,$0`. Hence the constant, and these two numbers. */
 } layout_probe_t;
 
 /* SDCC's placement annotation, and nothing, on a host build: the suites compile these same
@@ -310,9 +456,20 @@ typedef struct {
 _Static_assert(MAP_RAM > OAM_SHADOW_RAM + 160u, "the map is clear of the runtime's shadow page");
 _Static_assert(PROBE_RAM >= OAM_SRC_RAM + OAM_SRC_BYTES, "the probe starts above the DMA source page");
 _Static_assert(MAP_RAM >= PROBE_RAM + sizeof(layout_probe_t), "the map starts above the probe");
+_Static_assert(MAP_RAM >= PROBE_RAM + PROBE_PAGE_BYTES, "the probe's page is the room the map starts above");
 _Static_assert(OAM_SRC_RAM + OAM_SRC_BYTES <= PROBE_RAM,
                "the DMA source page ends below the probe");
 _Static_assert(MAP_RAM + MAP_RAM_BYTES <= 0xE000u, "the pinned block stays inside WRAM, below the echo");
+_Static_assert(STATE_RAM >= MAP_RAM + MAP_RAM_BYTES, "the state starts above the staged map");
+_Static_assert(STATE_RAM + sizeof(game_state_t) <= 0xDF00u,
+               "the state ends below the stack: SP starts at $DFE0 and grows down, and a frame's "
+               "locals are at most a few dozen bytes");
+_Static_assert((STATE_RAM & 0xFFu) == 0u, "the state is page aligned, so its end is knowable");
+_Static_assert(CALLTEST_RAM >= STATE_RAM + sizeof(game_state_t),
+               "the calling-convention probe's page starts above the state");
+_Static_assert(CALLTEST_RAM + sizeof(layout_calltest_t) <= 0xDF00u,
+               "and ends below the stack, like every pinned page");
+_Static_assert((CALLTEST_RAM & 0xFFu) == 0u, "the probe's page is page aligned, so its end is knowable");
 /* The DMA's source page is the array the screens write their sprites into, so the frame's sprite
    bytes need no copy at all: 160 bytes through a generic pointer costs more than the whole
    blanking window allows, and the window is where VRAM and OAM writes are honoured. */

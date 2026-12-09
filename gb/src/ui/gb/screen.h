@@ -130,6 +130,7 @@ extern GB_AT(MAP_RAM) uint8_t screen_map_tiles[MAP_RAM_BYTES];
 extern GB_AT(OAM_SRC_RAM) uint8_t staged_oam[OAM_SRC_BYTES];
 const uint8_t *screen_map(void);   /* GB_MAP_COLS * GB_MAP_ROWS tile numbers, staged */
 const uint8_t *screen_oam(void);   /* 160 staged sprite bytes, 4 per sprite: Y X tile attr */
+uint8_t screen_rows_dirty(void);   /* rows the staged map still owes VRAM: 0 = the screen is whole */
 uint16_t screen_map_bytes(void);   /* tile bytes VRAM took on the last flush (0 when idle) */
 uint16_t screen_oam_flushes(void); /* OAM DMA count since boot */
 uint16_t screen_tile_bytes(void);  /* tile-data bytes uploaded (boot: the whole pool) */

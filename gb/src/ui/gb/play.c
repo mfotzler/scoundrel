@@ -13,8 +13,15 @@
 #include "src/ui/gb/gb_layout.h"
 #include "src/ui/gb/gb_shim.h"
 #include "src/ui/gb/screen.h"
+#include "src/ui/gb/ui.h"
 
-static game_state_t *g;
+#ifndef __SDCC
+/* The host suite drives the port with a state of its own making, so on the host the state is a
+   pointer the suite hands in and `GS` is this variable. In the cartridge `GS` is the pinned page
+   (ui.h), and there is no variable: a variable is what the compiler folded to a literal zero at the
+   next call. */
+static game_state_t *gs_host;
+#endif
 static uint16_t frame;
 static uint16_t seed_shown;
 static uint8_t weapon_mode;
@@ -107,21 +114,21 @@ static void new_game(void)
 {
     uint32_t seed = seed_of(frame);
     seed_shown = (uint16_t)seed;
-    create_game(g, seed);
+    create_game(GS, seed);
     weapon_mode = 0;
     screen_weapon_mode(0);
     screen_room_cursor_set(0);
     screen_say("");
-    screen_show(SCREEN_ROOM, g, seed_shown);
+    screen_show(SCREEN_ROOM, GS, seed_shown);
 }
 
 static void move_cursor(int8_t step)
 {
     int16_t next = (int16_t)screen_room_cursor() + step;
     if (next < 0) {
-        next = (int16_t)g->room_length - 1;
+        next = (int16_t)GS->room_length - 1;
     }
-    if (next >= (int16_t)g->room_length) {
+    if (next >= (int16_t)GS->room_length) {
         next = 0;
     }
     if ((uint8_t)next != screen_room_cursor()) {
@@ -132,19 +139,19 @@ static void move_cursor(int8_t step)
 
 static void engage(uint8_t use_weapon)
 {
-    uint8_t card = g->room[screen_room_cursor()];
-    uint8_t health_before = g->player.health;
+    uint8_t card = GS->room[screen_room_cursor()];
+    uint8_t health_before = GS->player.health;
 
     /* The wear limit is about fighting monsters, and the engine says so: a worn out weapon may
        still be picked up, and a potion is still a potion. Refusing those here would make the UI
        stricter than the rules are. The UI does keep a player from asking for a fight the weapon
        cannot win, which is why the engine's answer to that - take the full damage - never shows. */
-    if (use_weapon && is_monster(card) && !is_weapon_usable(g, card)) {
+    if (use_weapon && is_monster(card) && !is_weapon_usable(GS, card)) {
         screen_say("THAT WEAPON IS TOO WORN OUT");
         sfx_play(SFX_MOVE);
         return;
     }
-    if (engage_card(g, screen_room_cursor(), use_weapon) != 0) {
+    if (engage_card(GS, screen_room_cursor(), use_weapon) != 0) {
         screen_say("YOU CANNOT DO THAT");
         sfx_play(SFX_MOVE);
         return;
@@ -156,35 +163,35 @@ static void engage(uint8_t use_weapon)
         screen_say("YOU EQUIPPED A NEW WEAPON");
     }
     else {
-        say_hit(card, (uint8_t)(health_before - g->player.health));
+        say_hit(card, (uint8_t)(health_before - GS->player.health));
     }
     sfx_play(SFX_ENGAGE);
-    if (screen_room_cursor() >= g->room_length) {
-        screen_room_cursor_set(g->room_length ? (uint8_t)(g->room_length - 1u) : 0u);
+    if (screen_room_cursor() >= GS->room_length) {
+        screen_room_cursor_set(GS->room_length ? (uint8_t)(GS->room_length - 1u) : 0u);
     }
     /* The third card of a room closes it, and the player never presses for it: completing a room
        is its own action in the rules, and the UI takes it in the same input that engaged the
        card, so the room on screen is already the next one and the message is still this card's. */
-    if (can_complete_room(g)) {
-        complete_room(g);
+    if (can_complete_room(GS)) {
+        complete_room(GS);
         sfx_play(SFX_COMPLETE);
     }
-    if (game_status(g) != GAME_IN_PROGRESS) {
-        sfx_play(game_status(g) == GAME_WON ? SFX_WIN : SFX_LOSE);
-        screen_show(SCREEN_GAME_OVER, g, seed_shown);
+    if (game_status(GS) != GAME_IN_PROGRESS) {
+        sfx_play(game_status(GS) == GAME_WON ? SFX_WIN : SFX_LOSE);
+        screen_show(SCREEN_GAME_OVER, GS, seed_shown);
     }
 }
 
 static void avoid(void)
 {
-    if (g->engaged_count > 0) {
+    if (GS->engaged_count > 0) {
         /* All or nothing: a card of the room is engaged, so the room has to be completed. The
            engine refuses this too, for a different reason, and the reason on screen matters. */
         screen_say("TOO LATE TO AVOID NOW");
         sfx_play(SFX_MOVE);
         return;
     }
-    if (avoid_room(g) != 0) {
+    if (avoid_room(GS) != 0) {
         screen_say("YOU CANNOT AVOID TWICE IN A ROW");
         sfx_play(SFX_MOVE);
         return;
@@ -204,7 +211,7 @@ static void handle_input(uint8_t pressed)
     }
     if (screen_current() == SCREEN_GAME_OVER) {
         if (pressed & GB_PAD_START) {
-            screen_show(SCREEN_TITLE, g, seed_shown);
+            screen_show(SCREEN_TITLE, GS, seed_shown);
         }
         return;
     }
@@ -235,7 +242,14 @@ static void handle_input(uint8_t pressed)
 
 void play_boot(game_state_t *state)
 {
-    g = state;
+#ifndef __SDCC
+    GS = state;
+#else
+    /* The one measurement that says the pin and the argument are the same object: the caller (ui.c)
+       spells `&game`, and the port's every use site is the pinned constant. Published because the
+       emulator has no way to ask a cartridge what a pointer holds. */
+    ((layout_probe_t *)(uint16_t)PROBE_RAM)->state_boot_match = (uint8_t)(state == GS);
+#endif
     frame = 0;
     prev_pad = 0;
     weapon_mode = 0;
@@ -246,7 +260,7 @@ void play_boot(game_state_t *state)
     screen_init(art_tiles, (uint16_t)sizeof(art_tiles));
     display_on();
     seed_shown = (uint16_t)seed_of(0);
-    screen_show(SCREEN_TITLE, g, seed_shown);
+    screen_show(SCREEN_TITLE, GS, seed_shown);
 }
 
 void play_pad(uint8_t pad)
@@ -256,41 +270,68 @@ void play_pad(uint8_t pad)
     handle_input(pressed);
 }
 
-/* The state's numbers, published for the emulator (gb_layout.h: `state_health` and its three
-   neighbours). The core will not read back the state's page, so a scripted playthrough has nowhere
-   else to ask what the engine built - and the drawing path reads the state through the same pointer
-   this reads, so the pair "what the screen says" and "what the probe says" is what shows a drawing
-   path reading somewhere else. Measured on this port: the HUD decoded as HEALTH 201 / TAKEN 255,
-   which is the reason these four exist. */
+/* The state's numbers, published for the emulator (gb_layout.h: `state_health` and its neighbours).
+   The core will not read back the state's page, so a scripted playthrough has nowhere else to ask
+   what the engine built - and the drawing path reads the state through the same expression this
+   reads, so the pair "what the screen says" and "what the probe says" is what shows a drawing path
+   reading somewhere else. Measured on this port, through a variable: the HUD decoded as
+   HEALTH 201 / TAKEN 255 while the pinned page sat untouched at $D800, which is the reason these
+   fields exist and the reason the expression they read is the pinned constant, not a variable. */
 static void publish_state(void)
 {
 #ifdef __SDCC
     layout_probe_t *pp = (layout_probe_t *)(uint16_t)PROBE_RAM;
-    uint16_t sum = 0u;
+    const uint8_t *raw = (const uint8_t *)GS;
+    uint16_t deck_sum = 0u;
+    uint16_t room_sum = 0u;
+    uint8_t deck_len;
+    uint8_t room_len;
     uint8_t i;
-    for (i = 0; i < g->deck_length; i++) {
-        sum = (uint16_t)(sum + g->deck[i]);
+    /* Every number is read at the offset the probe publishes for it - `off[]`, which ui.c computes
+       off the state at boot - because that is the address the emulator reads the page at, and the
+       gate is the pair agreeing. Measured on this port, one member spelling does not agree: the
+       compiler reads `GS->player.attached_count` a byte above the offset it itself publishes for the
+       same member, which is why `state_attached` keeps the member spelling beside
+       `state_attached_byte`, and why the numbers the gate trusts are the offset ones. The screens
+       read the members and the decoded screenshot is their gate; `TAKEN` reads 0 on the cartridge,
+       as the page does.
+       A dealt game's deck and room together are the 44 cards exactly once, so the two sums add to
+       the deck's own total - 4 964, the packed card bytes - and that is the cartridge's proof that a
+       page was dealt: the run where the state's address folded to zero added up to 60 890, which is
+       44 bytes of `0xFF` off a page of program. */
+    deck_len = raw[pp->off[7]];
+    room_len = raw[pp->off[5]];
+    for (i = 0u; i < deck_len; i++) {
+        deck_sum = (uint16_t)(deck_sum + raw[pp->off[6] + i]);
     }
-    pp->state_health = g->player.health;
-    pp->state_deck_length = g->deck_length;
-    pp->state_room_length = g->room_length;
+    for (i = 0u; i < room_len; i++) {
+        room_sum = (uint16_t)(room_sum + raw[pp->off[4] + i]);
+    }
+    pp->state_health = raw[pp->off[0]];
+    pp->state_deck_length = deck_len;
+    pp->state_room_length = room_len;
     pp->state_seed = seed_shown;
-    pp->state_deck_sum = sum;
-    pp->state_status = g->status;
-    pp->state_attached = g->player.attached_count;
-    pp->state_engaged = g->engaged_count;
+    pp->state_deck_sum = deck_sum;
+    pp->state_status = raw[pp->off[8]];
+    pp->state_attached = GS->player.attached_count;
+    pp->state_attached_byte = raw[pp->off[3]];
+    pp->state_engaged = raw[pp->off[13]];
+    pp->state_room_sum = room_sum;
+    pp->state_score = (uint16_t)(raw[pp->off[9]] | (uint16_t)((uint16_t)raw[pp->off[9] + 1u] << 8));
+    pp->state_ptr = (uint16_t)(uintptr_t)GS;
+    pp->state_ptr_size = (uint8_t)sizeof(void *);
 #endif
 }
 
 void play_frame(void)
 {
-    screen_redraw(g, 0);
+    screen_redraw(GS, 0);
     screen_flush();
     publish_state();
     frame++;
 }
 
-game_state_t *play_state(void) { return g; }
+game_state_t *play_state(void) { return GS; }
 uint16_t play_seed(void) { return seed_shown; }
 uint16_t play_frames(void) { return frame; }
 uint8_t play_weapon_mode(void) { return weapon_mode; }

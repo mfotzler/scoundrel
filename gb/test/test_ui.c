@@ -54,11 +54,15 @@ static int line_has(uint8_t row, const char *needle)
     return strstr(screen_line_text(row), needle) != NULL;
 }
 
-/* the four cursor sprites as the DMA left them in OAM: the box around the chosen card */
+/* the four cursor sprites as the DMA left them in OAM: the box around the chosen card. The tile
+   bytes alone do not say a box is on the screen - the guard hides the cursor by moving it off the
+   top, Y = 0, and leaves the tiles where they were - so the positions are part of the predicate,
+   which is what the negative checks (the game-over panel, the title) need. */
 static int cursor_is_a_box(void)
 {
     const uint8_t *oam = mock_oam();
-    return oam[2] == TILE_CURSOR_TL && oam[6] == TILE_CURSOR_TR && oam[10] == TILE_CURSOR_BL
+    return oam[0] != 0u && oam[4] != 0u && oam[8] != 0u && oam[12] != 0u
+        && oam[2] == TILE_CURSOR_TL && oam[6] == TILE_CURSOR_TR && oam[10] == TILE_CURSOR_BL
         && oam[14] == TILE_CURSOR_BR;
 }
 
@@ -242,6 +246,82 @@ static void test_engaging_says_what_happened(void)
        engage is a card that looks like it did nothing. */
     CHECK(screen_message()[0] != '\0');
     CHECK(mock_sfx_count() > 0u);
+}
+
+/* The cursor belongs to the room and to nothing else: its four corner sprites are staged and DMA'd
+   every frame, so a screen that leaves them alone goes on drawing them. Measured on the cartridge,
+   the box survived the death and sat on the game-over panel, at the card band - the panel paints no
+   cards, so nothing was ever going to overwrite it. */
+static void test_the_cursor_is_only_the_rooms(void)
+{
+    uint8_t i;
+    start_game(4242u);
+    CHECK(screen_current() == SCREEN_ROOM);
+    CHECK(cursor_is_a_box());
+    for (i = 0u; i < 120u && screen_current() != SCREEN_GAME_OVER; i++) {
+        tap(GB_PAD_A);
+    }
+    CHECK(screen_current() == SCREEN_GAME_OVER);
+    CHECK(!cursor_is_a_box());
+    /* Off the top of the screen: staged, and as the DMA left it. */
+    CHECK_EQ(0u, (uint16_t)screen_oam()[0]);
+    CHECK_EQ(0u, (uint16_t)screen_oam()[4]);
+    CHECK_EQ(0u, (uint16_t)screen_oam()[8]);
+    CHECK_EQ(0u, (uint16_t)screen_oam()[12]);
+    CHECK_EQ(0u, (uint16_t)mock_oam()[0]);
+    CHECK_EQ(0u, (uint16_t)mock_oam()[4]);
+    CHECK_EQ(0u, (uint16_t)mock_oam()[8]);
+    CHECK_EQ(0u, (uint16_t)mock_oam()[12]);
+    tap(GB_PAD_START);
+    CHECK(screen_current() == SCREEN_TITLE);
+    CHECK(!cursor_is_a_box());
+}
+
+/* The card that ends a run has to be on the screen that says the run ended. Found on the cartridge:
+   the end panel drew no message at all, so the two message rows held the text the last press of the
+   *room* had written - the monster of the room before - and the card that killed the player was
+   nowhere on the screen whose whole job is to say why the run stopped. So the press's own card, read
+   off the room at the cursor before the press, has to be what the message says and what the row the
+   screens painted reads. The suite deals from its own seed; what is pinned is the relation, not one
+   run. */
+static void test_the_death_names_the_card_that_killed_the_player(void)
+{
+    uint8_t card = 0u;
+    uint8_t i;
+    int seen_over = 0;
+    char want[32];
+    start_game(2026u);
+    for (i = 0u; i < 120u; i++) {
+        card = state.room[screen_room_cursor()];
+        tap(GB_PAD_A);
+        if (screen_current() == SCREEN_GAME_OVER) {
+            seen_over = 1;
+            break;
+        }
+    }
+    CHECK(seen_over);
+    CHECK_EQ(GAME_LOST, game_status(&state));
+    CHECK(is_monster(card));
+    snprintf(want, sizeof(want), "THE %d%c HITS YOU", card_rank(card), "HDSC"[card_suit(card)]);
+    /* A new screen paints 18 rows and the flush pays one a frame, so the frame that ends a run
+       leaves the screen owing VRAM, and the rows arrive over the frames after it. The end screen is
+       the one screen that never repaints - the run is over, the view stops changing - so this is the
+       stream that has to finish on its own, and `screen_rows_dirty` is how the suite says it did. */
+    for (i = 0u; i < 20u; i++) {
+        play_pad(0);
+        play_frame();
+    }
+    CHECK_EQ(0u, screen_rows_dirty());
+    /* The card that ended the run, on the screen that says it ended: the engine's account of the
+       press (the room's card at the cursor, read before it) against the message the UI left and the
+       row the screens painted. Measured on the cartridge, the row read the monster of the room
+       before, because the end panel drew no message at all. */
+    CHECK(strstr(screen_message(), want) != NULL);
+    CHECK(strstr(screen_line_text(12u), want) != NULL);
+    /* And the panel owns the whole screen: no engagement list, no help line, no leftovers. */
+    CHECK(!line_has(11u, "ENGAGED"));
+    CHECK(!line_has(15u, "ENGAGE"));
+    CHECK(line_has(16u, "PRESS START"));
 }
 
 static void test_weapon_mode_toggles(void)
@@ -469,6 +549,8 @@ int main(void)
     test_avoid_twice_in_a_row_is_refused();
     test_fighting_everything_ends_a_run();
     test_engaging_says_what_happened();
+    test_the_death_names_the_card_that_killed_the_player();
+    test_the_cursor_is_only_the_rooms();
     test_weapon_mode_toggles();
     test_start_restarts_a_finished_run();
     test_the_cards_read_as_their_cards();

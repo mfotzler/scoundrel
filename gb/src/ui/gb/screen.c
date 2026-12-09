@@ -624,7 +624,11 @@ static void paint_over(const game_state_t *g)
     uint8_t i;
 
     fill_all(TILE_WALL);
-    fill_rect(0u, 3u, GB_COLS, 13u, TILE_BLANK);
+    /* Rows 3 to 16: the panel's own ground, and the two help rows the room drew. A screen that
+       blanks less than it owns keeps the room's rows - the engagement list, the help, the last
+       message - under the panel that says the run is over, on a screen that will never repaint,
+       because the run is over. */
+    fill_rect(0u, 3u, GB_COLS, 14u, TILE_BLANK);
     draw_center(4u, g_result == GAME_WON ? "YOU ESCAPED" : "YOU WERE SLAIN");
     sb_init(&sb, line, sizeof(line));
     sb_str(&sb, "SCORE ");
@@ -648,6 +652,11 @@ static void paint_over(const game_state_t *g)
     sb_num(&sb, (int16_t)shown_seed);
     draw_center(11u, line);
     draw_center(16u, "PRESS START");
+    /* The last message, on the two rows the room uses for it: the card that ended the run is the
+       thing a player looks for on this screen, and it is the one line the panel does not say in its
+       own words. The message rows sit inside the blanked block above, so what is painted here is
+       the whole of what the row holds. */
+    draw_message();
 }
 
 /* ── the diff that decides whether a frame paints ──────────────────────────────────── */
@@ -776,6 +785,25 @@ uint8_t screen_room_cursor(void) { return cursor; }
 void screen_room_cursor_set(uint8_t slot) { cursor = slot; }
 void screen_weapon_mode(uint8_t on) { weapon_mode = on; }
 uint8_t screen_weapon_mode_on(void) { return weapon_mode; }
+/* The rows the staged map still owes VRAM: a screen paints 18 rows and the flush pays one a frame,
+   so this is the number that says whether a painted screen has reached the display. It is the one
+   count that answers the question the end screen asks. That screen never repaints - the run is over,
+   the view stops changing - so the frames that finish its 18 rows are the idle ones, and "idle
+   frames paint nothing" and "the last screen is whole" are the same rule read from two sides.
+   Measured on the cartridge after a scripted run: 18 frames of debt, then 0 rows owed, the map in
+   VRAM equal to the staged map, `paints` unmoved over the 400 frames after it. */
+uint8_t screen_rows_dirty(void)
+{
+    uint8_t row;
+    uint8_t owed = 0u;
+    for (row = 0u; row < GB_ROWS; row++) {
+        if (row_dirty[row]) {
+            owed++;
+        }
+    }
+    return owed;
+}
+
 uint16_t screen_map_bytes(void) { return map_bytes; }
 uint16_t screen_oam_flushes(void) { return oam_flushes; }
 uint16_t screen_tile_bytes(void) { return tile_bytes; }
@@ -791,6 +819,14 @@ void screen_show(screen_t which, const game_state_t *state, uint16_t seed)
     if (which == SCREEN_GAME_OVER) {
         g_result = game_status(state) == GAME_WON ? GAME_WON : GAME_LOST;
     }
+    /* The cursor is the room's, and `draw_cursor` is the only code that writes the four corner
+       sprites. A screen that never calls it leaves the room's box in the staged table, and the frame
+       DMAs that table every frame, so the box keeps drawing - over the new screen, forever, because
+       nothing else writes those bytes. Measured on the cartridge, the four brackets sat on top of
+       the game-over panel, at the card band, on the one screen that never repaints. The guard inside
+       `draw_cursor` hides them on any screen that is not the room, so the box is drawn here, at the
+       screen change: every screen says where its cursor is, including the ones with none. */
+    draw_cursor(state);
     /* The map is dirty from here, not from inside the paint functions: a screen that painted and
        forgot to say so is a blank display with nothing to read. */
     clear_rows_dirty();
