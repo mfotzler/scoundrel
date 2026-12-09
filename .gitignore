@@ -28,3 +28,9 @@ snes/tools/abi_probe.ps
 gb/build/
 gamegear/build/
 __pycache__/
+
+# the web frontend's emulator carts: generated from each port's ROM of record by
+# scripts/build-emulators.mjs, and pinned by scripts/emulator-carts.mjs --check. The manifest
+# beside them is committed; the megabyte of bytes a run produces is not.
+web/emulators/*.wasm
+web/emulators/*.wasc
