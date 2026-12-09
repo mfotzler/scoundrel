@@ -33,6 +33,7 @@ import make_art  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ART = os.path.join(ROOT, 'assets', 'art.h')
+ART_C = os.path.join(ROOT, 'assets', 'art.c')
 SOURCES = os.path.join(ROOT, 'src')
 GB_MAKE = os.path.join(ROOT, '..', 'gb', 'tools', 'make_art.py')
 
@@ -56,9 +57,14 @@ gb = load_gb()
 
 
 def tiles_from_header(path):
-    """Parse art.h's byte table back into 256 tiles of 32, and its palette table."""
+    """Parse the byte tables back into 256 tiles of 32 and 32 CRAM entries.
+
+    The tables live in **assets/art.c**, the one definition: art.h only declares them, because a
+    `static const` array in a header is a copy per translation unit and the SMS/GG address space
+    has no room for three copies of the tile set (see the note in tools/make_art.py).
+    """
     text = open(path).read()
-    mark = 'art_tiles[256u * 32u] = {'
+    mark = 'const uint8_t art_tiles[TILES_BYTES] = {'
     open_brace = text.index(mark)
     body = text[open_brace + len(mark):text.index('};', open_brace)]
     body = re.sub(r'/\*.*?\*/', '', body)      # the row-index comments are not tile bytes
@@ -73,15 +79,12 @@ def tiles_from_header(path):
 
 
 def decode(tile):
-    """32 bytes -> an 8x8 colour grid: row N is bytes 4N..4N+3, the row's four bitplanes."""
+    """32 bytes -> an 8x8 colour grid: 4 bytes a row, two pixels a byte, low nibble = left pixel."""
     grid = []
     for y in range(8):
-        planes = tile[4 * y:4 * y + 4]
+        row = tile[4 * y:4 * y + 4]
         grid.append([
-            ((planes[0] >> (7 - x)) & 1)
-            | (((planes[1] >> (7 - x)) & 1) << 1)
-            | (((planes[2] >> (7 - x)) & 1) << 2)
-            | (((planes[3] >> (7 - x)) & 1) << 3)
+            (row[x // 2] & 0x0F) if x % 2 == 0 else ((row[x // 2] >> 4) & 0x0F)
             for x in range(8)
         ])
     return grid
@@ -129,14 +132,22 @@ def main():
         print('FAIL  %s is missing: run tools/make_art.py' % ART)
         return 1
 
-    header_tiles, palette, nums = tiles_from_header(ART)
+    header_tiles, palette, nums = tiles_from_header(ART_C)
     built = make_art.build_tiles()
 
-    check(len(nums) == 256 * 32, 'art.h carries %d tile bytes: 256 tiles of 32' % len(nums))
-    check(len(palette) == 64, 'art.h carries %d palette bytes: 32 CRAM entries of 2' % len(palette))
+    header_text = open(ART).read()
+    check('extern const uint8_t art_tiles[TILES_BYTES];' in header_text
+          and 'static const uint8_t art_tiles' not in header_text,
+          'art.h declares the tile set `extern` and defines no copy: one 8 192-byte table in the ROM')
+    check('extern const uint8_t art_palette[64];' in header_text
+          and 'static const uint8_t art_palette' not in header_text,
+          'and the same for the CRAM table')
+
+    check(len(nums) == 256 * 32, 'art.c carries %d tile bytes: 256 tiles of 32' % len(nums))
+    check(len(palette) == 64, 'art.c carries %d palette bytes: 32 CRAM entries of 2' % len(palette))
 
     check(header_tiles == built,
-          'the bytes in art.h equal what make_art.py draws now (%d tiles compared)' % len(built))
+          'the bytes in art.c equal what make_art.py draws now (%d tiles compared)' % len(built))
 
     spec = gb.build_canvases()
 
