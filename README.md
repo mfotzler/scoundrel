@@ -18,6 +18,7 @@ Unit tests and mutation tests are a must. We want good code quality.
 - `gb/src/game` — the same C rules again, a **byte-identical copy** of `snes/src/game`, compiled for the Game Boy's sm83. A test diffs the two trees, so the two cartridges cannot drift into two rulebooks.
 - `gb/src/ui/gb` — the cartridge UI on the Game Boy's tile map: 20×18 tiles, the card faces and glyphs as background tiles, the cursor as sprites, the `JOYP` pad. No game rules of its own.
 - `gamegear/src/game` — the same C rules a third time, a **byte-identical copy** of `snes/src/game`, compiled for the Game Gear's Z80 by the same test that diffs the other two.
+- `gamegear/src/ui/gg` — the cartridge UI on the Game Gear's VDP: the 20×18 tile grid inside the console's visible 160×144 window, the faces and glyphs as 4bpp planar background tiles, the cursor as four sprites, the port `$BF`/`$DC` pad. No game rules of its own.
 
 ## Scripts
 
