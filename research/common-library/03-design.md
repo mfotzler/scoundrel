@@ -32,56 +32,69 @@ snes/    gb/  gamegear/                                                unchanged
 already the word the Makefiles use in spirit (`FIXTURES := ../../snes/fixtures/cases.txt` is a
 `common/fixtures` path wearing a port's name).
 
-## 3.2 The ABI header, where the probe's numbers become law
+## 3.2 The ABI header — landed, and what the design got wrong
 
-The handhelds' probe pages already report the layout: the Game Gear prints `sizeof(game_state_t)` 75,
-`sizeof(game_status_t)` 1, `sizeof(void *)` 2 and the 14 state offsets, the Game Boy fills `state_size`,
-`status_size` and `probe_size` (`gb/src/ui/gb/ui.c:78-80`), and the emulator gates compare those numbers
-with a list written in prose. The header puts the width facts where a compiler enforces them and
-publishes the offsets once. The asserts are the C89 typedef-array form (§2.1) and are guarded the way
-§2.8 requires:
+`common/src/game/scoundrel_abi.h` is in the tree: 42 `SC_ASSERT` sites, included at the end of
+`game.h`, so every translation unit that sees the engine sees the layout. Each cartridge build compiles
+22 of them (the SNES) or 27 (each handheld): seven widths all three share, and the layout of the one
+that owns them. The two handhelds' `OFF_*` macros are now expansions of the published list, so the
+fourteen numbers are typed once; the SNES's luna manifests are checked against its list by a gate.
 
 ```c
-/* common/src/game/scoundrel_abi.h */
-#define SC_OFF_LIST(X) \
-    X(health, 0) X(room, 16) X(room_length, 20) X(deck, 21) \
-    X(deck_length, 65) X(status, 66) X(score, 67) X(engaged_count, 74) /* …14 */
+/* The published offsets, in the struct's field order. */
+#define SC_OFF_deck_length 65u     /* the handhelds' state: a 1-byte `enum`, 75 bytes total   */
+#define SC_SNES_OFF_deck_length 65u
+#define SC_SNES_OFF_score 68u      /* the SNES's state: a 2-byte `enum`, 76 bytes total       */
 
-#define SC_ASSERT(name, cond) typedef char sc_assert_##name[(cond) ? 1 : -1]
+/* A passing assert costs no bytes; a failing one stops the build on all three compilers. */
+#define SC_ASSERT(name, cond) \
+    extern char sc_check_##name[(cond) ? 1 : 2]; \
+    extern char sc_check_##name[1]; \
+    typedef char sc_assert_##name[(cond) ? 1 : -1]
 
-/* Only the cartridge's compiler is asserted: a host `int` is 32 bits, so its `enum` is 4 bytes and
-   the state is 80 - the layout the emulator gates do not read. (The words are the Game Boy port's,
-   gb_layout.h:188.) */
-#ifdef __SDCC
-SC_ASSERT(state_size, sizeof(game_state_t) == 75u);
-SC_ASSERT(status_size, sizeof(game_status_t) == 1u);
-SC_ASSERT(seed_is_32_bits, sizeof(((game_state_t *)0)->seed) == 4u);  /* census 1.4, closed for good */
-#endif
+/* The chain: the list is the layout, because these sizes are the compiler's and the last field ends
+   at the state's size. `status → score` is `sizeof(game_status_t)`, which is the divergence. */
+SC_ASSERT(off_score, SC_SNES_OFF_score == SC_SNES_OFF_status + sizeof(game_status_t));
+SC_ASSERT(state_size_covers_the_list, SC_STATE_SIZE == SC_OFF_engaged_count + sizeof(uint8_t));
 ```
 
-**No `offsetof` asserts, deliberately.** SDCC's front end does not fold them — `offsetof` "does not
-parse in a constant expression" and an address-of is "not a constant expression" in a `_Static_assert`,
-as `gb_layout.h:190-199` records from experience. So the offsets are **published and measured**: the
-probe fills each field's address off a null pointer at boot, and the emulator gate compares that report
-with `SC_OFF_LIST` — which is exactly what the two handheld ports do today, with the numbers typed
-twice. One list, three consumers (the probe, the suite, the docs), and the check stays where this
-project wants it: on the silicon. Page-layout asserts, which SDCC _can_ fold, are added in the same
-header (`gg_layout.h:338`'s `_Static_assert(SAT_RAM + SAT_RAM_BYTES <= PROBE_RAM, …)` is the model).
+Four things the design section said, measured against the tree it produced.
 
-Four effects, all of them current defects closed structurally:
+1. **"A toolchain whose widths differ fails the build."** True, and the first build proved it: the
+   SNES compile stopped at `scoundrel_abi.h:87: error: invalid array size`. It stopped because 816-tcc
+   sizes an `enum` as an `int` — **2 bytes**, not the 1 byte two comments in this tree claimed — so its
+   state is **76** bytes, not 75, and every offset from `score` up is one higher. §2.9 is the
+   measurement, `snes/tools/abi_probe.sh` is the tool, and the header now publishes and asserts **two**
+   layouts, not the one the design assumed. Nothing was broken by this: the SNES UI reads the state
+   through the struct, and each cartridge compiles the engine itself.
+2. **The typedef-array assert, the design's chosen spelling, is silent on SDCC** — the compiler that
+   builds two of the three carts. The duplicate-case trick, which is a real SDCC error, lives in a
+   function body, and SDCC emits the unused `static` function: the Game Gear ROM moved at byte 290.
+   What landed is the extern-array-size conflict, which is file scope, emits nothing, and is a
+   constraint violation on all three (§2.9's table). The bytes did not move: `1af2676e…`, `28a695bb…`
+   and `ae5cb00a…` are the same three hashes as before the header.
+3. **"No `offsetof` asserts, deliberately."** Still right about `offsetof`. Not a limit on the offsets:
+   a chain of `sizeof`s and array lengths proves the published numbers add up to the state's size, and
+   that proof runs on sm83, z80 and 816-tcc. `offsetof` pins absolute positions, and that job stays
+   where §2.8 said it must — the probe pages, on the silicon.
+4. **The offsets have three homes, not two.** The design counted the two handhelds' hand-typed lists.
+   The SNES port types them too, in TOML: 37 asserted keys of 12 distinct offsets across five luna
+   manifests, six of which are the same number as the handhelds' and five of which are not. So the
+   header's SNES list is not decoration: `snes/tools/manifest_offsets.py` names every manifest offset
+   from it, with extents derived from the list itself, and runs as `snes/test/Makefile manifest-test`.
 
-- A toolchain whose widths differ **fails the build**, instead of shipping `SEED -31003`.
-- The Game Boy's and Game Gear's hand-spelled `OFF_*` macros (`gb_layout.h:172`, `gg_layout.h:134`,
-  census 1.4) become expansions of `SC_OFF_LIST`: one place, and the two silent break points become one.
-- The SNES port, which has **no `_Static_assert` in `snes/src` at all**, gains the layout check the
-  handhelds have; the handhelds gain a shared home for the checks they already wrote.
-- The asserts are host-safe by construction: guarded by `__SDCC`, so the host suites — which compile
-  the same shared sources at an 80-byte state — stay green (§2.8, the constraint that decides this
-  header's shape).
+Three gates read the published numbers, and all three are measured green on the current carts:
+`snes/tools/abi_probe.sh` (the widths, out of 816-tcc's assembly), `gamegear/tools/gg_probe.mjs` (the
+cartridge's own `off[14]`, 75 / 1 / 2, against the header — 14 of 14, exit 1 on a mismatch, proven by
+breaking one number), `snes/tools/manifest_offsets.py` (the manifests — 12 of 12 reads named, proven by
+an out-of-range offset and a comment that claims the wrong field). The Game Boy has no probe decoder of
+its own; its report is recorded in `gb/README.md`, and this port's ROM is byte-identical to the one that
+printed those numbers, so its report is bit-for-bit what was recorded. That is the one gap phase 0
+leaves, and it is a decoder script, not an assertion.
 
-The engine's ten `int` returns (census 1.5) stay `int` in the phases that promise unchanged bytes.
-Widening them to `int16_t`/`uint8_t` is cleaner and changes the ROMs, so it is a decision (06), not a
-side effect of a de-duplication commit.
+What phase 0 does **not** touch is the seed print itself. The width that shipped `SEED -31003` is now
+asserted on every cartridge compiler (`sizeof(uint32_t) == 4`), and a formatter that narrows it is the
+defect — which lives in the 8-bit kernel's string buffer, and is phase 5's to close.
 
 ## 3.3 The kernel, and its seam
 

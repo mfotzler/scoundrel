@@ -29,7 +29,8 @@
    at 166 while the CPU parked in the flag poll, and the emulator kept drawing.
 */
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PROBE_RAM = 0xd100;
 const STATE_RAM = 0xdb00;
@@ -206,6 +207,62 @@ const counters = Object.fromEntries(
   ),
 );
 
+/* The ABI, read out of the one file that states it: `common/src/game/scoundrel_abi.h`.
+
+   Three legs hold a field offset up. The **header** publishes the fourteen numbers and asserts, at
+   compile time on all three cartridge compilers, that they add up (each is the one before it plus a
+   `sizeof` or an array length, and the last field ends at the state's size). The **cartridge**
+   measures the absolute positions at boot - `off_probe` is every field's address taken off a null
+   pointer - and publishes them on the probe page. This file is the third leg: it compares the two
+   answers, field by field, on the silicon. A header that adds up and a cartridge that agrees is the
+   whole claim; drop the third leg and a header can be self-consistent about a layout the compiler
+   never made.
+
+   The order is the contract: `SC_OFF_LIST`, `OFF_*` in gg_layout.h, the probe's `off[14]`, and the
+   list below are the same fourteen fields in the same order, which is why an index comparison is
+   meaningful. A mismatch exits 1, so a caller that ignores the text still cannot ignore the gate. */
+const ABI_HEADER = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../common/src/game/scoundrel_abi.h',
+);
+
+function readAbi() {
+  const text = readFileSync(ABI_HEADER, 'utf8');
+  const offsets = [...text.matchAll(/^#define SC_OFF_(\w+) (\d+)u$/gm)].map((m) => [m[1], +m[2]]);
+  const size = (name) =>
+    Number((text.match(new RegExp(`^#define ${name} (\\d+)u$`, 'm')) || [])[1]);
+  return { offsets, stateSize: size('SC_STATE_SIZE') };
+}
+
+const abi = readAbi();
+const abiMismatches = [];
+if (abi.offsets.length !== published.off.length) {
+  abiMismatches.push(
+    `the header publishes ${abi.offsets.length} offsets, the cartridge ${published.off.length}`,
+  );
+}
+const abiPairs = published.off.map(([cartName, cartValue], i) => {
+  const [headerName, headerValue] = abi.offsets[i] ?? ['?', undefined];
+  if (headerValue !== cartValue)
+    abiMismatches.push(`${headerName}: header ${headerValue}, cartridge ${cartValue}`);
+  return [cartName, headerName, cartValue, headerValue];
+});
+for (const [what, cart, header] of [
+  ['sizeof(game_state_t)', published.stateSize, abi.stateSize],
+  ['sizeof(game_status_t)', published.statusSize, 1],
+  ['sizeof(void *)', published.ptrSize, 2],
+])
+  if (cart !== header) abiMismatches.push(`${what}: header ${header}, cartridge ${cart}`);
+
+const abiView = {
+  header: 'common/src/game/scoundrel_abi.h',
+  offsets: abiPairs.map(
+    ([cartName, headerName, cart, header]) => `${headerName} ${cart}/${header}`,
+  ),
+  ok: abiMismatches.length === 0,
+  mismatches: abiMismatches,
+};
+
 /* The state page, decoded at the offsets the cartridge publishes. */
 let stateView = null;
 if (state) {
@@ -241,7 +298,9 @@ if (state) {
 }
 
 if (json) {
-  console.log(JSON.stringify({ probePath, published, counters, state: stateView }, null, 2));
+  console.log(
+    JSON.stringify({ probePath, published, counters, abi: abiView, state: stateView }, null, 2),
+  );
 } else {
   console.log(`layout probe at ${hex(PROBE_RAM)}, ${probe.length} bytes dumped`);
   console.log(
@@ -258,6 +317,12 @@ if (json) {
       `clears to ${hex(published.dataStartAddr + (published.dataLen || 0))}`,
   );
   console.log(`  offsets  ${published.off.map(([n, v]) => `${n} ${v}`).join(', ')}`);
+  console.log(
+    `  abi  ${abiView.header}: ${abiView.offsets.length} published offsets vs the cartridge's ` +
+      `${published.off.length} - ${abiView.ok ? 'match' : 'MISMATCH'}`,
+  );
+  console.log(`       ${abiView.offsets.join('  ')}`);
+  for (const m of abiView.mismatches) console.log(`       defect: ${m}`);
   console.log('  frame');
   for (const k of [
     'frames',
@@ -313,3 +378,7 @@ if (json) {
     for (const [k, v] of Object.entries(stateView)) console.log(`    ${k.padEnd(12)} ${v}`);
   }
 }
+
+/* The gate: a decoder that prints a mismatch and exits 0 asks its caller to read the text, and a
+   caller that skims the text is every caller. A non-zero exit is the part a script cannot skip. */
+if (!abiView.ok) process.exit(1);

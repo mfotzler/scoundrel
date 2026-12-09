@@ -18,6 +18,11 @@ common/src/game/*.asp
 common/src/game/*.obj
 common/src/game/*.dbg
 
+# snes/tools/abi_probe.sh generates its probe (a const array of sizeofs) into the repo, compiles it to
+# .ps and reads the compiler's answer, then removes both. An interrupted run leaves them behind.
+snes/tools/abi_probe.c
+snes/tools/abi_probe.ps
+
 # what the cartridge gates measure into: screenshots, probe dumps, the ROM under test (gb/build,
 # gamegear/build) - regenerable from the tools, and the docs quote the numbers, not the bytes
 gb/build/

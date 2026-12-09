@@ -530,3 +530,59 @@ is measured on.
 - [x] Open, on purpose: phase 0 (the ABI assert header — the shape is settled, `sizeof` asserts under
       `__SDCC`, offsets measured by the probe, because SDCC will not fold `offsetof`) and phase 3 (the
       fixture oracle's home; it is shared by reference today, so moving it is cosmetic).
+
+## Phase 16 — one layout, asserted on three compilers: the state is 75 bytes here and 76 there
+
+Phase 15 made the rules one file for three cartridges. A rules bug is now one fix — and the _shape_ of
+the rules was still prose: the state's field offsets typed by hand in two ports' layout headers, the
+widths asserted by two of three ports, and the SNES port's own emulator gate typing offsets in TOML. The
+defect that shipped `SEED -31003` is a width defect, so phase 0 of `research/common-library/` — pin the
+ABI — is the phase that closes the class. It landed, and it found a divergence on its first build.
+
+- [x] `common/src/game/scoundrel_abi.h` — the layout published once and asserted on the compiler that
+      owns it: **42 asserts**, 27 compiled by each handheld build, 22 by the SNES's. Widths (`uint8_t` 1,
+      `int16_t` 2, `uint32_t` 4 — the seed's type — `player_t` 16, `ROOM_SIZE` 4, `DECK_SIZE` 44), the
+      state's size, the pointer and arithmetic widths, and a **chain** proving the published offsets add
+      up: each is the one before it plus a `sizeof` or an array length, and the last field ends at the
+      size. Included at the end of `game.h`, so every translation unit that sees the engine sees the ABI.
+- [x] **The finding.** 816-tcc sizes an `enum` as an `int`: `game_status_t` is **2** bytes there and 1 on
+      SDCC's 8-bit ports, so the SNES's `game_state_t` is **76** bytes, not 75, and every offset from
+      `score` up is one higher — `score` +68 against +67, `engaged_count` +75 against +74. Two comments
+      in this tree (here, and in `gb/src/ui/gb/gb_layout.h`) claimed the 65816 made an `enum` one byte
+      and the state 75 "on both": **measured false**, corrected in place. The Game Gear's layout is the
+      handhelds' and is unchanged; the SNES port's own README had 76 right all along.
+- [x] The assert spelling, chosen by measurement, not by taste. The textbook
+      `typedef char name[(cond) ? 1 : -1]` is a hard error on 816-tcc and on gcc and **silent on SDCC** —
+      the compiler that builds two of three cartridges. The `switch (0) { case 0: case (cond): }` trick is
+      a real SDCC error and lives in a function body, and SDCC **emits the unused static function**: the
+      Game Gear ROM moved at byte 290. What landed declares at file scope and never defines —
+      `extern char sc_check_player_size[(cond) ? 1 : 2]; extern char sc_check_player_size[1];` — identical
+      declarations when the fact holds, a constraint violation when it does not, **zero bytes of code**.
+      SDCC also gets a `_Static_assert`, whose warning quotes the assert's name.
+- [x] The teeth, shown in all three builds with one condition flipped false (`player_t == 17`): SNES
+      `scoundrel_abi.h:157: error: invalid array size`, build stops; Game Gear and Game Boy
+      `warning 215: static assertion failed: "player_size"` then `error 91: extern definition for
+'sc_check_player_size' mismatches with declaration.`, build stops; the host, asked as a cartridge
+      with `-DSC_TARGET_CART`, `error: conflicting types for 'sc_check_player_size'; have 'char[1]'`.
+- [x] Three gates read the published numbers, all measured green on the current carts.
+      `snes/tools/abi_probe.sh` prints 816-tcc's widths out of its own `.ps` (the measurement behind the
+      finding above). `gamegear/tools/gg_probe.mjs` now compares the **cartridge's** published
+      `off[14]`, `state_size`, `status_size` and `sizeof(void *)` against the header's, and exits 1 on a
+      mismatch: **14 of 14, and 75 / 1 / 2**, from the cart in the emulator; breaking `SC_OFF_engaged`
+      turns it red (`defect: engaged: header 72, cartridge 71`).
+      `snes/tools/manifest_offsets.py` names every `ui_game+N` in the five luna manifests — **37 asserted
+      keys, 12 distinct reads, 12 of 12 named**, extents derived from the list itself, so `engaged[2]`
+      and `score.high` are names and not mysteries — and runs as `make manifest-test`; `ui_game+76` fails
+      as outside the state, a comment that leads with a field the byte is not fails, and a copied
+      handheld number prints as `status.high (the handhelds' score here)`.
+- [x] Nothing moved, which is the acceptance test: `.gg 1af2676e…` and `.gb 28a695bb…` `cmp`-identical to
+      the committed carts (build plus each port's header step), `.sfc ae5cb00a…` from a clean container
+      build. Suites: rules **153 580** × 3, fixtures **878** × 3, UI **3 221** GG / **624** GB /
+      **65 112** SNES. Mutation gates: **159 mutants, 159 killed** in each port, with the header in the
+      tree. The `sync-test` ban now reports the shared tree as **9 files, 817 lines, sha256
+      `848312bf9208f9a4…`** — the header is the ninth.
+- [x] Open, in this phase's name: the Game Boy port has no probe **decoder**, so its probe's published
+      offsets are recorded in `gb/README.md` and gated nowhere. The chain asserts them on sm83 at compile
+      time and that cart is byte-identical to the one whose numbers were recorded; the gap is a script,
+      and `gamegear/tools/gg_probe.mjs` is the model. And the seed print itself — the formatter that
+      narrowed the width — is in the 8-bit kernel, which is phase 5's to move and fix.

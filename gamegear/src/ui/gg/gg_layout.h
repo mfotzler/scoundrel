@@ -128,29 +128,39 @@ typedef struct {
 /* The state's byte offsets, as numbers, because the emulator reads them as numbers. They are
    **published by the cartridge** - `probe.off`, below - and the gate compares what it publishes
    with this list; a documented offset the compiler disagrees with is a check that reads the wrong
-   byte and prints a plausible number. The list is the SNES and Game Boy ports', unchanged: the
-   state is 75 bytes on all three, because SDCC's 8-bit ports make an `enum` one byte as the
-   65816 does. That is asserted at compile time below, and the probe re-measures it. */
-#define OFF_HEALTH 0u
-#define OFF_WEAPON 1u
-#define OFF_ATTACHED 2u
-#define OFF_ATTACHED_COUNT 15u
-#define OFF_ROOM 16u
-#define OFF_ROOM_LENGTH 20u
-#define OFF_DECK 21u
-#define OFF_DECK_LENGTH 65u
-#define OFF_STATUS 66u
-#define OFF_SCORE 67u
-#define OFF_MUST_COMPLETE 69u
-#define OFF_POTION_USED 70u
-#define OFF_ENGAGED 71u
-#define OFF_ENGAGED_COUNT 74u
-#define STATE_SIZE 75u
+   byte and prints a plausible number. The list is the two handhelds', unchanged: the state is 75
+   bytes on both, because SDCC's 8-bit ports make an `enum` one byte. The SNES is **not** the same
+   layout - 816-tcc sizes an `enum` as an `int`, so its state is 76 bytes (`snes/tools/abi_probe.sh`
+   measures it) - and its port reads the state through the struct, so it never needs these numbers.
+   `common/src/game/scoundrel_abi.h` states both layouts and asserts each on the compiler that owns
+   it; the probe re-measures this one on the silicon, and `gg_probe.mjs` compares the two. */
+/* The offsets, and the state's size, are the engine's published ABI - `common/src/game/scoundrel_abi.h`
+   is where they are written, once, for all three cartridges. The names below are what this port's
+   probe and its checks read; they are expansions of that list, so the number exists in one place and
+   the two handhelds cannot type it differently. The same header asserts at compile time, on this
+   compiler, that the numbers add up: each offset is the one before it plus a `sizeof` or an array
+   length, and the last field ends at STATE_SIZE. What it cannot assert is the absolute position
+   (`offsetof` does not fold here, below), and that stays the probe's job on the silicon. */
+#define OFF_HEALTH SC_OFF_health
+#define OFF_WEAPON SC_OFF_weapon_card
+#define OFF_ATTACHED SC_OFF_attached
+#define OFF_ATTACHED_COUNT SC_OFF_attached_count
+#define OFF_ROOM SC_OFF_room
+#define OFF_ROOM_LENGTH SC_OFF_room_length
+#define OFF_DECK SC_OFF_deck
+#define OFF_DECK_LENGTH SC_OFF_deck_length
+#define OFF_STATUS SC_OFF_status
+#define OFF_SCORE SC_OFF_score
+#define OFF_MUST_COMPLETE SC_OFF_must_complete_room
+#define OFF_POTION_USED SC_OFF_potion_used_this_room
+#define OFF_ENGAGED SC_OFF_engaged
+#define OFF_ENGAGED_COUNT SC_OFF_engaged_count
+#define STATE_SIZE SC_STATE_SIZE
 
-#ifdef __SDCC
-_Static_assert(sizeof(game_state_t) == STATE_SIZE, "the state is 75 bytes on this target");
-_Static_assert(sizeof(game_status_t) == 1u, "SDCC's 8-bit ports make an enum one byte, as the 65816 does");
-#endif
+/* The two `sizeof` facts that used to be asserted here are asserted in `scoundrel_abi.h`, under the
+   same `__SDCC` guard, for all three cartridges - plus the widths the formatters print, plus the
+   offset chain. `SC_ASSERT` is the C89 typedef-array form, because `_Static_assert` is not available
+   to every compiler that builds this engine. */
 
 /* The cartridge's report of its own layout, filled in at boot and pinned where the emulator can
    read it. Its numbers are the compiler's, not a comment's: `sizeof` taken on the target, and

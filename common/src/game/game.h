@@ -108,4 +108,10 @@ int can_complete_room(const game_state_t *g);
  * success, -1 when illegal. */
 int complete_room(game_state_t *g);
 
+/* The ABI, asserted where the cartridge's compiler can see it: the state's size, the widths the UIs
+ * and the probe print, and a chain proving the published field offsets add up. See the header - it
+ * is the one place those numbers are written down, and it is guarded so the host suites, which lay
+ * the state out at 80 bytes, are not asked to agree. */
+#include "scoundrel_abi.h"
+
 #endif

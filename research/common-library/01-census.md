@@ -140,6 +140,13 @@ Measured over `snes/src/game/*.c|h`, all three copies identical:
   `_Static_assert` in `snes/src`**: its gate reads symbols. What is asserted nowhere, on any port, is
   the fact that shipped the seed bug — the seed's width — and the offsets are hand-typed in two ports'
   layout headers and quoted in prose by the gates (1.4).
+  **Superseded by phase 0**, a day later: the seed's width, the state's size, the `enum`'s width, the
+  pointer width and the arithmetic widths are now asserted on all three cartridge compilers
+  (`common/src/game/scoundrel_abi.h`, 42 asserts — 22 compiled by the SNES build, which had none), the
+  offsets are typed once and gated on the silicon (`gg_probe.mjs`) and in the luna manifests
+  (`manifest_offsets.py`), and the sentence above's quiet assumption that the SNES layout is the
+  handhelds' is **measured false**: 816-tcc sizes the `enum` as an `int`, so its state is 76 bytes and
+  `score` sits at +68, not +67 (02-constraints.md §2.9).
 - **The API's width-sensitive spots, listed**: `int` returns in `can_avoid`, `avoid_room`,
   `is_weapon_usable`, `can_engage_card`, `engage_card(…, int use_weapon)`, `can_complete_room`,
   `complete_room` (`game.h:82–109`), `is_same_card`, `is_potion`, `is_weapon` (`cards.h:41–44`), and

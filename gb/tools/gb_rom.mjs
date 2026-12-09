@@ -50,6 +50,7 @@ const HEADERS = {
   'cards.h': 'src/game',
   'deck.h': 'src/game',
   'game.h': 'src/game',
+  'scoundrel_abi.h': 'src/game',
   'rng.h': 'src/game',
   'screen.h': 'src/ui/gb',
   'play.h': 'src/ui/gb',

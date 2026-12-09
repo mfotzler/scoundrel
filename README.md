@@ -129,7 +129,11 @@ ended that, and `common/tools/engine_sync.py` is the gate that keeps it true: no
 engine file, and every port's build names the shared tree. The rules suite is shared the same way —
 `common/test/{test_rules.c,fixtures.c,test.h}` compiles in all three ports' test builds — and
 `snes/tools/mutants.tsv` was already shared by reference, so a wrong rule is now caught by three
-gates over one file. `snes/fixtures/cases.txt` is a set of scenarios all four implementations read,
+gates over one file. The engine's **layout** is shared too — `common/src/game/scoundrel_abi.h` publishes
+the state's field offsets once, chains them so a compiler proves they add up, and asserts the widths on
+all three cartridge compilers (42 asserts; 27 compiled per handheld, 22 by the SNES). That pin is what
+found the ports do not agree: 816-tcc sizes an `enum` as an `int`, so the SNES's state is **76** bytes and
+`score` sits at +68, one above the handhelds' +67. `snes/fixtures/cases.txt` is a set of scenarios all four implementations read,
 and the checksum at the end of the file proves the runners read the
 same bytes. That file is the oracle: when a rule changes, it changes first, regenerated from the
 TypeScript by `node snes/tools/gen_fixtures.mjs`.
@@ -189,10 +193,19 @@ and Game Gear (396 lines) and 9 more sit at ≥ 90 %**, so 632 lines of one scre
 twice; the mutation gate runs **three times over one engine** (477 mutant compiles a sweep) on a list
 that is already shared by reference.
 
-- Shareable now, with no change of behaviour and verifiable by hash: the engine, `test_rules.c`,
-  `fixtures.c`, `test.h`, `mutants.tsv`, the fixture oracle. The three cartridge hashes
-  (`ae5cb00a…` `.sfc`, `28a695bb…` `.gb`, `1af2676e…` `.gg`) must not move — the toolchain is
-  deterministic and no ROM source embeds a path, so "nothing changed" is a hash, not a promise.
+- **Landed, and every cartridge hash held**: the engine, `test_rules.c`, `fixtures.c`, `test.h` and the
+  mutation list are one copy in `common/`, and the layout is asserted in `scoundrel_abi.h`.
+  `ae5cb00a…` `.sfc`, `28a695bb…` `.gb`, `1af2676e…` `.gg` — byte-identical through every phase,
+  because the toolchain is deterministic and no ROM source embeds a path, so "nothing changed" is a hash,
+  not a promise. The rules suite counts what it counted: 153 580 checks in all three ports, 878 shared
+  scenarios, 159 mutants killed by each port's gate over one file.
+- **Landed, phase 0, and it earned its keep**: the first SNES build with the ABI header failed, because
+  the widths do not agree — 816-tcc's `enum` is 2 bytes, so its state is 76 and the field offsets split
+  at `score`. Two comments in this tree claimed the two families matched; they are corrected in place,
+  and three gates now read the published numbers: `snes/tools/abi_probe.sh` (816-tcc's widths, out of
+  its own assembly), `gamegear/tools/gg_probe.mjs` (the cartridge's offsets against the header, 14 of
+  14, exit 1 on a mismatch) and `snes/tools/manifest_offsets.py` (every `ui_game+N` in the SNES's luna
+  manifests, 12 reads, all named).
 - Shareable with a seam, for two ports of three: the 8-bit UI kernel. Its boundary is measured — the
   seven UI functions below 70 % similarity are exactly the hardware ones.
 - Not shareable, measured: the renderers (the handheld shims share 3 names of 17; the SNES SDK's 45

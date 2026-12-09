@@ -21,7 +21,7 @@ include ${PVSNESLIB_HOME}/devkitsnes/snes_rules
 # The engine moved out of the port, so the shared tree gets the same treatment: the UI's
 # `#include "src/game/game.h"` and the engine's own bare `#include "cards.h"` both resolve from there.
 COMMON_SRC := ../common/src/game
-CFLAGS += -I../common
+CFLAGS += -I../common -DSC_TARGET_CART
 
 # The shared engine, added where snes_rules has finished globbing. Two things have to be said, because
 # the SDK's rules are read before ours:

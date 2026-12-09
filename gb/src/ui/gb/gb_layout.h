@@ -163,27 +163,41 @@ typedef struct {
    and still prints a plausible number. This list started as the SNES port's `ui.h` offsets,
    unasserted, and the emulator's reads of `room` came back with values outside the card range for
    as long as health, room length and deck length happened to land on numbers that made sense. The
-   probe settled the one question the two ports could disagree on - the size of `enum`, which the
-   65816 makes one byte and which SDCC's 8-bit ports also make one byte - so the list carries over
-   from the SNES port unchanged, and the state is 75 bytes on both. The first draft of this
-   comment claimed the z80's enum was two bytes and the state 76; the probe said 1 and 75, the
-   `_Static_assert` on the sizes failed in the build log as a warning SDCC does not treat as an
-   error, and the numbers above are the probe's. */
-#define OFF_HEALTH 0u
-#define OFF_WEAPON 1u
-#define OFF_ATTACHED 2u
-#define OFF_ATTACHED_COUNT 15u
-#define OFF_ROOM 16u
-#define OFF_ROOM_LENGTH 20u
-#define OFF_DECK 21u
-#define OFF_DECK_LENGTH 65u
-#define OFF_STATUS 66u
-#define OFF_SCORE 67u
-#define OFF_MUST_COMPLETE 69u
-#define OFF_POTION_USED 70u
-#define OFF_ENGAGED 71u
-#define OFF_ENGAGED_COUNT 74u
-#define STATE_SIZE 75u
+   probe settled the one question the two handhelds could disagree on - the size of `enum`, which
+   SDCC's 8-bit ports make one byte - so the list is the state's, and the state is 75 bytes on both.
+   The first draft of this comment claimed the z80's enum was two bytes and the state 76; the probe
+   said 1 and 75, the `_Static_assert` on the sizes failed in the build log as a warning SDCC does
+   not treat as an error, and the numbers above are the probe's.
+
+   What the probe did **not** settle is the 65816, and an earlier sentence here claimed it did: it
+   said the 65816 makes an enum one byte too, so the state is 75 "on both". Measured with
+   `snes/tools/abi_probe.sh`, 816-tcc's enum is **2** bytes and its state **76**, with 4-byte far
+   pointers. Nothing breaks, because the SNES port reads the state through the struct and publishes
+   no offsets (`grep -l OFF_ snes/src` is empty), and each cartridge compiles the engine itself. The
+   sizes and the offsets now live in `scoundrel_abi.h`, which asserts 1/75 for the 8-bit ports and
+   2/76 for the SNES, so a claim like that sentence can no longer be made in prose. */
+/* The offsets, and the state's size, are the engine's published ABI - `common/src/game/scoundrel_abi.h`
+   is where they are written, once, for all three cartridges. The names below are what this port's
+   probe and its checks read; they are expansions of that list, so the number exists in one place and
+   the two handhelds cannot type it differently. The same header asserts at compile time, on this
+   compiler, that the numbers add up: each offset is the one before it plus a `sizeof` or an array
+   length, and the last field ends at STATE_SIZE. What it cannot assert is the absolute position
+   (`offsetof` does not fold here, below), and that stays the probe's job on the silicon. */
+#define OFF_HEALTH SC_OFF_health
+#define OFF_WEAPON SC_OFF_weapon_card
+#define OFF_ATTACHED SC_OFF_attached
+#define OFF_ATTACHED_COUNT SC_OFF_attached_count
+#define OFF_ROOM SC_OFF_room
+#define OFF_ROOM_LENGTH SC_OFF_room_length
+#define OFF_DECK SC_OFF_deck
+#define OFF_DECK_LENGTH SC_OFF_deck_length
+#define OFF_STATUS SC_OFF_status
+#define OFF_SCORE SC_OFF_score
+#define OFF_MUST_COMPLETE SC_OFF_must_complete_room
+#define OFF_POTION_USED SC_OFF_potion_used_this_room
+#define OFF_ENGAGED SC_OFF_engaged
+#define OFF_ENGAGED_COUNT SC_OFF_engaged_count
+#define STATE_SIZE SC_STATE_SIZE
 
 /* Only the cartridge's compiler is asserted: a host `int` is 32 bits, so its `enum` is 4 bytes and
    the state is 80 - the layout the emulator checks do not read. */
@@ -197,10 +211,10 @@ typedef struct {
 
    The offsets are proved by the cartridge reporting them - the probe at PROBE_RAM, below - and the
    emulator checks comparing what it reports with the numbers above. */
-#ifdef __SDCC
-_Static_assert(sizeof(game_state_t) == STATE_SIZE, "the state is 75 bytes on this target");
-_Static_assert(sizeof(game_status_t) == 1u, "SDCC's 8-bit ports make an enum one byte, as the 65816 does");
-#endif
+/* The two `sizeof` facts that used to be asserted here are asserted in `scoundrel_abi.h`, under the
+   same `__SDCC` guard, for all three cartridges - plus the widths the formatters print, plus the
+   offset chain. `SC_ASSERT` is the C89 typedef-array form, because `_Static_assert` is not available
+   to every compiler that builds this engine. */
 
 /* The cartridge's report of its own layout, filled in at boot and pinned where the emulator checks
    can read it (PROBE_RAM). Its numbers are the compiler's, not a comment's: the ROM writes

@@ -61,7 +61,48 @@ The edits that the plan did not predict, each now written in the file it bit:
   from all three ports (`FIXTURES := ../../snes/fixtures/cases.txt`). It is shared by reference
   already, so moving it is cosmetic and was left alone.
 
-## Phase 0 — pin the ABI, change no paths
+## Landed: phase 0, measured on all three compilers
+
+The plan is left below as the plan, including the prediction it got wrong. This is what the tree says.
+
+`common/src/game/scoundrel_abi.h`: 42 asserts, included at the end of `game.h`. Each **cartridge**
+build compiles its own set — the SNES 22, each handheld 27 — and the **host** suites compile none, which
+is the guard §2.8 forces. The two handhelds' `OFF_*` macros are expansions of the published list, so the
+fourteen numbers are typed once; the SNES's fourteen are published beside them, and its manifests are
+gated against that list.
+
+| The plan's acceptance test                                     | Measured                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. All three ROM builds compile with the asserts active        | **and the hashes did not move**: `.gg 1af2676e…` and `.gb 28a695bb…` `cmp`-identical to the committed carts (build + each port's header step), `.sfc ae5cb00a…` from a clean container build. The plan said "Hashes: none", and the first attempt proved the claim needed earning: the assert form that worked on SDCC was a function body, SDCC emitted it, and the Game Gear ROM moved at byte 290 (§2.9) |
+| 2. The asserts have teeth, shown by breaking one               | broken on all three. SNES: `scoundrel_abi.h:157: error: invalid array size`, build stops. Game Boy and Game Gear: `warning 215: static assertion failed: "player_size"` then `error 91: extern definition for 'sc_check_player_size' mismatches with declaration.`, build stops. Host, asked as a cartridge (`-DSC_TARGET_CART`): `error: conflicting types for 'sc_check_player_size'; have 'char[1]'`     |
+| 3. The host suites stay green                                  | rules **153 580** × 3, fixtures **878** × 3, UI **624** GB / **3 221** GG / **65 112** SNES; the SNES suite green in its container, `make sync-test` reporting the shared tree as 9 files, 817 lines, sha256 `848312bf9208f9a4…` (the header is the ninth file)                                                                                                                                             |
+| 4. The Game Gear probe still prints 75 / 1 / 2 and the offsets | it does, and the decoder now **compares** them with the header: `abi … 14 published offsets vs the cartridge's 14 - match`, exit 0. Breaking `SC_OFF_engaged` turns it red (`defect: engaged: header 72, cartridge 71`)                                                                                                                                                                                     |
+
+**The finding of the phase, as the plan said to record it.** The widths do **not** agree across the
+toolchains. 816-tcc sizes `game_status_t` as an `int`: **2 bytes**, where SDCC's 8-bit ports make it 1,
+so the SNES's `game_state_t` is **76** bytes and every offset from `score` up is one higher than the
+handhelds' — `score` +68 against +67, `engaged_count` +75 against +74. Measured out of 816-tcc's own
+assembly by `snes/tools/abi_probe.sh` (§2.9), and its `long` is 2 bytes and its pointers 4 while
+SDCC's are 4 and 2. Two comments in this tree, and the widths table in §2.1, claimed the 65816 made an
+`enum` one byte and the state 75 "on both": all three places are corrected, with the measurement
+cited. Nothing in the tree was broken by the divergence — the SNES UI reads the state through the
+struct, and each cartridge compiles the engine itself — and the SNES port's own README had the right
+number (76) all along, in its own layout note (`snes/README.md:214`).
+
+Three gates read the published numbers, measured green on the current carts: `abi_probe.sh` (the
+SNES widths), `gg_probe.mjs` (the cartridge's offsets against the header, exit 1 on a mismatch), and
+`snes/tools/manifest_offsets.py` (every `ui_game+N` in the five luna manifests, named from the header's
+SNES list, extents derived from the list itself: 37 keys, 12 distinct reads, 12 of 12 named; red for
+`ui_game+76`, red for a comment that leads with a field the byte is not, and `ui_game+67` prints as
+`status.high (the handhelds' score here)`). The last runs as `snes/test/Makefile manifest-test`, part of
+`make test`.
+
+**Open, in phase 0's name**: the Game Boy port has no probe decoder of its own, so its published offsets
+are recorded in `gb/README.md` and not gated. The chain asserts them on sm83 at compile time, and that
+cart is `cmp`-identical to the one whose probe numbers were recorded, so its report is bit-for-bit the
+measured one. The gap is a decoder script, and it is the same script `gg_probe.mjs` already is.
+
+## Phase 0, as planned — pin the ABI, change no paths
 
 Add `common/src/game/scoundrel_abi.h` (§3.2) and `#include` it from each port's `game.h` **while the
 three copies still exist**. It publishes `SC_OFF_LIST` — the offsets the two handhelds type by hand —
@@ -194,14 +235,26 @@ Re-run, then write; and prettier wants a second pass over markdown tables.
 
 ```sh
 npm run check                                   # typecheck, lint, prettier, 187 tests
-make -C snes/test test                          # rules, SNES UI, fixtures
-make -C gb/test test                            # rules, GB UI, fixtures
-make -C gamegear/test test                      # rules, GG UI, fixtures, (sync until phase 1)
-./snes/tools/snes.sh mutation                   # 159 mutants (one shared sweep from phase 4)
+make -C gb/test test                            # rules, GB UI, fixtures, the ban
+make -C gamegear/test test                      # rules, GG UI, fixtures, the ban
+./snes/tools/snes.sh test                       # the same five, in the port's container: rules, SNES
+                                                # UI, fixtures, the ban, and manifest-test
+./snes/tools/snes.sh mutation                   # 159 mutants; node, so host-side by design
+node gb/tools/mutate.mjs                        # 159 mutants, the same list, per port
+node gamegear/tools/mutate.mjs
 ./gb/tools/gb.sh rom && ./gamegear/tools/gg.sh rom     # rebuild + each port's header step
 sha256sum snes/scoundrel.sfc gb/scoundrel.gb gamegear/scoundrel.gg   # vs the baseline table
 ```
 
-Plus the per-cart emulator gates (the Game Gear's 21 checks in `gamegear/tools/gg_rom.mjs`, the Game
-Boy's manifest, the SNES's five luna manifests), because a shared library merges no measurement: each
-cartridge is measured on its own core.
+The ABI leg, added by phase 0, runs on the host and on the silicon, and each cartridge is measured on
+its own core, because a shared library merges no measurement:
+
+```sh
+./snes/tools/abi_probe.sh                        # 816-tcc's widths, out of its own .ps
+python3 snes/tools/manifest_offsets.py           # every `ui_game+N` in the luna manifests, named
+node gamegear/tools/gg_probe.mjs <probe-dump>    # the cartridge's offsets vs the header: 14 of 14
+LUNA=luna ./snes/tools/snes.sh luna              # the SNES's five manifests, on an emulator
+```
+
+Plus the per-cart emulator gates themselves — the Game Gear's 21 checks, spelled by
+`gamegear/tools/gg_rom.mjs`, the Game Boy's probe page, the SNES's five luna manifests.

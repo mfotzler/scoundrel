@@ -7,6 +7,7 @@
 #   make ui-test       # the UI alone
 #   make fixture-test  # the shared scenarios, against the rules
 #   make sync-test     # no port owns a copy of the rules: one engine, three cartridges
+#   make manifest-test # the emulator gate's `ui_game+N` offsets, named from the ABI header
 #   make mutation      # every wrong rule in tools/mutants.tsv, through this gate
 #   make clean
 #
@@ -31,9 +32,9 @@ HEADERS := $(wildcard $(COMMON)/src/game/*.h) ../src/ui/snes/ui.h ../assets/art.
 FIXTURES := ../fixtures/cases.txt
 OUT := ../../build
 
-.PHONY: test unit-test rules-test ui-test fixture-test sync-test mutation clean
+.PHONY: test unit-test rules-test ui-test fixture-test sync-test manifest-test mutation clean
 
-test: rules-test ui-test fixture-test sync-test
+test: rules-test ui-test fixture-test sync-test manifest-test
 
 unit-test: rules-test ui-test
 
@@ -71,6 +72,16 @@ $(OUT)/fixtures: $(FIXTURE_RUNNER) $(TEST_H) $(ENGINE) $(HEADERS) | $(OUT)
 # used to own the canonical copy, so the gate runs here too.
 sync-test:
 	@$(PYTHON) ../../common/tools/engine_sync.py
+
+# The offsets this port's emulator gate reads, named from the one list that states them. The five luna
+# manifests read the rules state as `ui_game+65`: a symbol and a byte offset, in a file no C compiler
+# ever opens. `../common/src/game/scoundrel_abi.h` publishes the SNES layout - a 76-byte state, because
+# 816-tcc sizes an `enum` as an `int` where SDCC's 8-bit ports make it one byte, which is the whole
+# difference between `score` at +68 here and +67 on the handhelds - and asserts it on this port's
+# compiler. This names every offset the manifests read, and fails on one outside the state, or on a
+# comment that claims a field the byte is not.
+manifest-test:
+	@$(PYTHON) ../tools/manifest_offsets.py
 
 # Every wrong rule in tools/mutants.tsv, applied one at a time to a copy of the tree, has to fail the
 # gate. MUTATE_GATE names one layer when the point is to find out which layer sees what.
