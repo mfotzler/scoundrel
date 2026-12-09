@@ -165,8 +165,9 @@ hardware answers it, the tear budget, the build manifest, and the platform's tra
 - `make -C gamegear/test test` — the rules unit tested (153 580 checks), the screens against a mocked Game Gear runtime (3 216), the shared scenarios (878), and the engine sync (8 files, byte for byte against the SNES port)
 - `./gamegear/tools/gg.sh mutation` — the same 159 wrong rules, applied to this engine copy: **159 killed**
 - `./gamegear/tools/gg.sh art` — regenerate the tile pool, then check it, and `format`/`cram` — what the emulator's own picture says the tile format and the palette are
-- `./gamegear/tools/gg.sh rom` — the romdev build manifest `scoundrel.gg` is made from, the header step that makes the image a Game Gear cartridge, and the 19 checks the ROM is held to on the emulator
+- `./gamegear/tools/gg.sh rom` — the romdev build manifest `scoundrel.gg` is made from, the header step that makes the image a Game Gear cartridge, and the 18 checks the ROM is held to on the emulator
 - `./gamegear/tools/gg.sh shot FILE --expect TEXT` — a screenshot decoded back into 18 rows of 20 characters, so a claim that the cartridge draws a screen is a string match on the picture: the room decodes as `8D 10H 10C QC` and the end panel as `THE AS HITS YOU FOR 10` — the face's own spelling of the card, which is the notation every card name on this port uses
+- To play it: the **unzipped `gamegear/scoundrel.gg`** (`88fc5169…`), in a Game Gear core with **System hardware: `auto`**. Genesis Plus GX chooses the console from the **file name**, so a `.bin`/`.zip` of it runs in Mega Drive mode and a pinned Master System setting reads its 4bpp tiles as 2bpp — in both, the layout lands where the game put it and every glyph is mangled. `gamegear/README.md` has the three modes side by side, from the core's source
 
 A rule change is finished when all four sides are green: `npm test`, `make -C snes/test test`,
 `make -C gb/test test`, `make -C gamegear/test test`, and the mutation gate — on all three engine

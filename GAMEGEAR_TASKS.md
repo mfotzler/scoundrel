@@ -161,8 +161,8 @@ the compiler and the emulator are asked about. This phase exists to make the nex
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | toolchain                                                  | sdcc (Z80 family C compiler, **4.5.0**), sdasz80, sdld — romdev's WASM, nothing installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | core                                                       | **genesis_plus_gx** (gpgx), `mediaKind: cartridge`, framebuffer **160×144**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| scaffold ROM                                               | 32 768 bytes, md5 `a22d69c7523e01e762486194b3734b96`, `TMR SEGA` at `$7FF0`, checksum `$7FFA = E94B`, `$7FFC..D = 00 7C` (region 7 export, size C = 32 KB)                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| this port's ROM                                            | 32 768 bytes; linked sha256 `fa637c22902e724b…` (two builds, two paths, identical), after the header step `8fb0ff4bd460e59c…`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| scaffold ROM                                               | 32 768 bytes, md5 `a22d69c7523e01e762486194b3734b96`, `TMR SEGA` at `$7FF0`, `$7FFA/$7FFB = E9 4B`, `$7FFC/$7FFD = 00 7C` — read at the time as "a checksum at `$7FFA`, a region byte at `$7FFC/$7FFD`"; the 8-bit layout (Phase 5's header record) puts the checksum little-endian at `$7FFA/$7FFB` — `0x4BE9` — the product code at `$7FFC..$7FFE` and the region byte at `$7FFF`, which this row never recorded                                                                                                                                                                                                 |
+| this port's ROM                                            | 32 768 bytes; linked sha256 `fa637c22902e724b…` (two builds, two paths, identical), after the header step `88fc5169fb0d5f24…` (and the gate's own header step reproduces that sha, byte for byte)                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | runs                                                       | `verified: true` after 120 frames, 10 distinct colours, `#ffffff` over 79 % of the window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | VDP bases, as the core reports them with `R4 = R6 = 0x00`  | BG tile data **`$0000`**, sprite tile data **`$0000`** (one 256-tile pattern table), name table **`$3800`**, SAT **`$3F00`** (Y, stride 1) and **`$3F80`** ((X, tile), stride 2), sprite size 8×8                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | window                                                     | 160×144 at hardware `(48,24)`; name-table col 6, row 3; **20 cols × 18 rows**, the GB grid                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -243,10 +243,18 @@ the compiler and the emulator are asked about. This phase exists to make the nex
 
 - [x] `tools/gg_rom.mjs`: the manifest (every source, the crt0, `codeLoc 0x100`, the header step)
       **and** the emulator checks — `loadMedia` + `frame` + `memory` + `sprites` + the decoders
-- [x] Header: `node gamegear/tools/gg_header.mjs` fills `$7FFD` with `$58` (`$7FFA` is the link's
-      `0x58` already), leaves the build's `$7FFF = 0x7c` (region 7 Game Gear, size C 32 KiB) alone — it
-      is the byte that selects the console — and recomputes the checksum from the whole image: the
-      link's `$7FFB/$7FFC` is `0xb100`, the true sum `0xb45f`, the cart's `0xb4b7`
+- [x] Header: `node gamegear/tools/gg_header.mjs` fills the 8-bit header at `$7FF0` — `TMR SEGA`, the
+      `88` marker in the checksum field `$7FFA/$7FFB` (a little-endian field; the core reads it as
+      `rominfo.checksum` = `0x5858`), product code `00 00 00` and version 0 at `$7FFC..$7FFE`, and
+      leaves the build's `$7FFF = 0x7c` (country 7 GG International, range C = the 32 KiB range
+      `$0000..$7FF0`) alone — it is the byte that selects the console. The sums are printed, not
+      stored: `$0000..$7FF0` `0xb1ac`, whole image `0xb407`, slots `0xfa99`, banks `0xfe33` / `0xb5d4`,
+      and `--sum` stores the range sum for a cart that wants a sum more than a marker. `--check` fails
+      the link's own bytes: it leaves `0x58 0xb1`, so the field reads `0xb158`, none of the sums.
+      **The first version of this step wrote the Mega Drive's layout** — the checksum big-endian at
+      `$7FFB/$7FFC`, the `88` split across `$7FFA` and `$7FFD` — and no gate noticed, because the core
+      chooses the system from the **file extension** and checks no header checksum for a Game Gear
+      image; the readers that notice are a BIOS, a header reader and a flash cart
 - [x] The probe's page reads as the layout says; the staged map equals the name table the VDP draws,
       cell for cell — **0 of 576 cells** of the visible rows differ, at the title, in the room, after
       400 idle frames and after 12 cursor moves
@@ -254,8 +262,8 @@ the compiler and the emulator are asked about. This phase exists to make the nex
       staged SAT (0 of 192 bytes)
 - [x] A screenshot, decoded cell by cell against `assets/art.c`: the title, the HUD, the faces, the
       legend — 20 columns of text read back as text
-- [x] Test: **every check on the ROM is measured, not asserted from source** — **19 checks** in
-      `gg_rom.mjs`, each with the numbers it measured off `8fb0ff4b…`, and the decoded screens spell
+- [x] Test: **every check on the ROM is measured, not asserted from source** — **18 checks** in
+      `gg_rom.mjs`, each with the numbers it measured off `88fc5169…`, and the decoded screens spell
       the words they are supposed to: the title `SCOUNDREL / A CARD CRAWL / SEED 12345 / PRESS START`,
       the room `HEALTH 20/20 DECK 40` and the faces, the end panel `SCORE -172 / MONSTERS LEFT 172 /
 SEED 3380 / THE AS HITS YOU FOR 10`
@@ -354,7 +362,7 @@ and the same gate can prove it.
 
 - [x] The five gates, run in one pass, with their numbers written into the docs: rules **153 580**,
       fixtures **878**, sync **8 files**, UI **3 216**, mutation **159 mutants / 159 killed**, and the
-      ROM's **19** emulator checks
+      ROM's **18** emulator checks
 - [x] The emulator gate's checks, each with the value it measured, in `tools/gg_rom.mjs`
 - [x] `README.md` and this file state the state of the port as the gates measured it, with the same
       numbers, and the omissions listed
@@ -364,3 +372,31 @@ and the same gate can prove it.
 - PSG music (the port plays no sound: the PSG is write-only through `$7F`/`$06` and nothing here
   drives it), a colour-driven title shell, the border registers `$C0`–`$C7`, cart-RAM best score
   through the Sega mapper, SMS 256×192 support, and a Master System build
+
+## Phase 13 — the cartridge in a player's hands: the console is chosen by the file name
+
+- [x] Reported from RetroArch / Genesis Plus GX, `.gg` opened directly: "I can see the idea of the
+      graphics, but they're all garbled up and the text is garbled too." The gates are green on that
+      same core, so the report is about **which hardware the core is emulating**, not about this code
+- [x] Read the core: `load_rom()` sets `system_hw` from the **extension** — `.gg` → `SYSTEM_GG`,
+      `.sms` → `SYSTEM_SMS2`, `.sgx` → `SYSTEM_SG`, anything else → `SYSTEM_MD` — taken from the last
+      four characters of the name it was given; the header's country nibble is read afterwards, for the
+      region, and chooses nothing. Mega Drive mode reads the name table at `$4000` and colour at
+      `$C000`, where this cart writes `$3800` and port `$BF`; Master System mode reads the tiles as
+      **2bpp chunky** while the art is 4bpp planar — indices right, every glyph mangled
+- [x] Fixed the real defect the investigation turned up: `tools/gg_header.mjs` had written the **Mega
+      Drive's** header layout — the checksum big-endian at `$7FFB/$7FFC`, the `88` split across
+      `$7FFA`/`$7FFD`, and the product code left reading `B7 58`, digits that are not BCD. The fields
+      are the 8-bit layout's now: `$7FFA/$7FFB` little-endian carrying the `58 58` marker,
+      `$7FFC..$7FFE` the product code, `$7FFF` untouched as the byte that selects the console
+- [x] Test: the **18** emulator checks re-run on the new bytes with nothing new failing, the gate's own
+      header step reproducing the cart byte for byte (`88fc5169…`), and the title screen from the new
+      cart the same file as before (`0ef6bb03…`, decoding `SCOUNDREL / A CARD CRAWL / SEED 12345 /
+PRESS START`) — the step is inert, which is its contract
+- [x] `gamegear/README.md`: a section on the file-name rule — the source lines, the three modes side by
+      side, why no dual-mode cart can exist (in Mega Drive mode the Z80's map does not reach the VDP's
+      window, so the palette cannot be written from this code), and the checklist for a player: the
+      **unzipped `.gg`**, **System hardware: `auto`** (a core-wide option that persists across games),
+      **Game Gear Extended Screen: off** — the core's `viewport.y = (144 - 192) / 2` is the crop this
+      layout's `VIS_ROW0` 3 was measured from
+- [x] The gate's own count, stated as the manifest reports it: **18** checks. The docs claimed 19

@@ -89,27 +89,41 @@ const build = {
   outputPath: join(gg, 'scoundrel.gg'),
 };
 
-/** The link's header pass is not this cart's header. romdev runs its own GG header step after the
- *  link: it writes `TMR SEGA` at $7FF0, a checksum at $7FFB/$7FFC and a region/size byte at $7FFA,
- *  and pads the image to 32 KB. What it leaves is measured below, and a Game Gear cartridge has to
- *  say more than that: the region nibble is what makes the BIOS and a flash cart treat the image as
- *  a Game Gear rather than a Master System one, and the three bytes at $7FFD..$7FFF have to read
- *  "88" - the Game Gear's own signature, which the hardware's checksum covers. So the step is not
- *  decoration: it is where the cartridge says what it is, and `--check` fails a ROM that has not
- *  had it. */
+/** The link's header pass is not this cart's header. A Mark III / Master System / Game Gear
+ *  cartridge carries 16 bytes at $7FF0, and the 8-bit layout is the Mega Drive's only in outline:
+ *  `TMR SEGA`, a checksum, a product code, and the country/size byte at $7FFF. genesis_plus_gx reads
+ *  it in `getrominfo` (the branch taken when the system is not 16-bit), which is the standard this
+ *  step is written against:
+ *
+ *      rominfo.checksum = romheader[0x0a] | (romheader[0x0b] << 8)   -> $7FFA/$7FFB, LITTLE-endian
+ *      romheader[0x0f] >> 4   -> country: 3 SMS JP, 4 SMS Export, 5 GG JP, 6 GG Export, 7 GG Intl
+ *      romheader[0x0f] & 0x0F -> the checksum range, and so the ROM size: c = $0000..$7FF0, 32 KiB
+ *
+ *  The first version of this step had the layout wrong, in the way a Mega Drive header is written:
+ *  the checksum went down **big-endian at $7FFB/$7FFC** and the "88" was split across $7FFA and
+ *  $7FFD. Measured on the image that version shipped: $7FFA 0x58, $7FFB 0xB4, $7FFC 0xB7, $7FFD 0x58
+ *  - so the field the 8-bit reader sums read 0xB458, a value no window of this image sums to, and the
+ *  product code read `B7 58`, digits that are not BCD. Nothing in the emulator noticed, because this
+ *  core picks the system from the **file extension** and checks no header checksum for a Game Gear
+ *  image; the reader that notices is a BIOS, a header reader, a flash cart, or the next person to
+ *  trust the comment. So the fields are the documented ones now, and the byte dump above is the
+ *  record of how the step came to know.
+ *
+ *  The step is not decoration: it is where the cartridge says what it is, and `--check` fails a ROM
+ *  that has not had it. */
 const postBuild = {
   command: 'node gamegear/tools/gg_header.mjs',
   verify: 'node gamegear/tools/gg_header.mjs --check',
   fills: {
     signature:
-      'the "88" (ASCII "8") a 32 KiB Game Gear cartridge carries: $7FFA 0x58 and $7FFD 0x58, the bytes a Game Gear BIOS and a region-checking launcher read. genesis_plus_gx tolerates their absence: the linked image boots and plays. Measured on the linked image: $7FFA is already 0x58 (romdev\'s own GG header step writes the region/size byte, and 0x58 is the signature\'s first half by coincidence of encoding) and $7FFD/$7FFE are 00 00, so the half the step supplies is $7FFD',
+      "the checksum field $7FFA/$7FFB = 0x58 0x58: the two ASCII `8` bytes a Game Gear cartridge carries where an 8-bit header reader reads a checksum, which is how a loader with no extension to go by tells a Game Gear cart from a Master System one (the core reads the pair as `rominfo.checksum`, so this cart reads 0x5858). The Game Gear boot ROM checks neither the string nor the sum, which is why the field is free to be a marker. Measured on the linked image: 0x58 0xb1 - the first half by coincidence of the link's own encoding, and the field reading 0xb158, which is none of the sums of the image",
     productCode:
-      '$7FFE left at the build\'s 0x00: that byte is the product code, and this port does not have one. It is not part of the "88", and inventing a value for it is the kind of claim this file refuses to make',
+      '$7FFC/$7FFD/$7FFE = 00 00 00: the product code (BCD, big-endian, one more digit in $7FFE\'s high nibble) and the version in $7FFE\'s low nibble. This port has no product code, so the field says "none" - the common value in real carts. The first version of this step had its checksum sitting in these bytes, which is how the product code came to read `B7 58`: digits that are not BCD, in a field whose whole job is BCD',
     region:
-      "$7FFF 0x7c, left exactly as romdev's link wrote it: high nibble 7 = Game Gear, low nibble c = 32 KiB. **This is the byte that selects the hardware** - an SMS region nibble boots SMS compatibility mode, a 256x192 picture with a 6-bit palette, from the same code. The step's rule is that it never touches it, and the check prints it as it is",
-    tmr: '"TMR SEGA" at $7FF0 and the reserved bytes $7FF1/$7FF2 00 00, written by the link and left alone by the step',
+      "$7FFF 0x7c, left exactly as romdev's link wrote it: high nibble 7 = Game Gear International, low nibble c = the checksum range $0000..$7FF0, i.e. a 32 KiB cartridge - both decoded by the core's `getrominfo`. **This is the byte that selects the hardware** - an SMS country nibble boots SMS compatibility mode, a 256x192 picture with a 6-bit palette, from the same code. The step's rule is that it never touches it, and the check prints it as it is",
+    tmr: '"TMR SEGA" at $7FF0 and the reserved pair $7FF8/$7FF9 00 00, written by the link and left alone by the step',
     checksum:
-      "$7FFB/$7FFC = 0xb4b7, the sum of every byte of the image, big-endian. Measured on the linked image: 0xb100, against the image's own sum 0xb45f - the link's value is not the sum. genesis_plus_gx verifies no checksum, so this is for the carts and launchers that do; the step prints the whole-image sum beside the two bank sums (slots 0xfca9, second bank 0xfee3, first 0xb5d4) because which window a cart adds is a claim and the three numbers show them all",
+      'no sum is stored, and the step says so: the marker lives in the checksum field, because the Game Gear boot ROM checks neither string nor sum. The sums are printed as information - $0000..$7FF0 (the range the size nibble names) 0xb1ac, whole image 0xb407, slots 0xfa99, second bank 0xfe33, first 0xb5d4 - because which window a cart adds is a claim and the numbers show them all. `--sum` stores the range sum, little-endian, for a cart that wants a sum more than a marker; the export Master System BIOS wants a sum **and** country 4, which is not this cart',
   },
 };
 
@@ -132,7 +146,7 @@ const postBuild = {
  *  for a screen whose hearts were black, and it says nothing at all about a header that does not
  *  name its console - so every one of those three has its own check below.
  *
- *  Every number is off the cartridge whose sha256 begins 8fb0ff4b (the linked image, before the
+ *  Every number is off the cartridge whose sha256 begins 88fc5169 (the linked image, before the
  *  header step, fa637c22). The run the state numbers come from is the one that boots, presses START
  *  132 emulated frames in, and plays: seed **3 380**, and the end panel prints that seed, so the
  *  room, the deck and the score below are reproducible from the frame the press lands on. */
@@ -141,7 +155,7 @@ const checks = [
     name: 'the header step makes the image a Game Gear cartridge',
     how: 'node gamegear/tools/gg_header.mjs --check',
     expect:
-      '"TMR SEGA" at $7FF0, reserved $7FF1/$7FF2 00 00, $7FFA 0x58, $7FFD 0x58, $7FFE 0x00, $7FFF 0x7c (region 7 Game Gear, size c 32 KiB), checksum 0xb4b7 in $7FFB/$7FFC - the whole-image sum, big-endian (slots 0xfca9, second bank 0xfee3, first 0xb5d4). `--check` fails the linked image on two of those: $7FFD 0x00, and the checksum 0xb100 against the image\'s sum 0xb45f (slots 0xfba1, banks 0xfe8b / 0xb5d4). The link does write $7FFA 0x58, so the byte the step adds is the second half of the "88" - and the point of the step is the checksum: the image boots and plays with a sum no cart would accept',
+      '"TMR SEGA" at $7FF0, reserved $7FF8/$7FF9 00 00, the checksum field **$7FFA/$7FFB = 0x58 0x58** (the "88" a Game Gear cart carries in that field, which `getrominfo` reads as `rominfo.checksum` 0x5858), product code $7FFC/$7FFD/$7FFE 00 00 00 with version 0, and $7FFF **0x7c** - country 7 (Game Gear International), range c (the 32 KiB range $0000..$7FF0), both nibbles decoded by that same function. No sum is stored, by design; the sums are printed - $0000..$7FF0 **0xb1ac**, whole image 0xb407, slots 0xfa99, second bank 0xfe33, first 0xb5d4 - and `--sum` stores the range sum, little-endian, for a cart that wants one. `--check` fails the linked image on the marker: it leaves **0x58 0xb1**, so the field reads 0xb158, which is none of the image\'s sums. The image boots and plays either way - this core picks the system from the file extension and checks no checksum for a Game Gear image - which is exactly why the check is this file and not the emulator',
   },
   {
     name: 'the header step does not change what the cartridge does',
@@ -153,7 +167,7 @@ const checks = [
     name: 'the build is the build twice',
     how: 'two romdev builds from the manifest, to two output paths, with no header step',
     expect:
-      'the linked bytes identical from either path - both fa637c22902e724b..., 32 768 bytes - and the patched cart in the tree 8fb0ff4bd460e59c..., the sha every number below is dated by',
+      "the linked bytes identical from either path - both fa637c22902e724b..., 32 768 bytes - and the patched cart in the tree 88fc5169fb0d5f24..., the sha every number below is dated by. The gate's own header step reproduces that second sha byte for byte, which is the check that the step is a build step and not a hand edit",
   },
   {
     name: 'the cartridge reports its own layout, and it is the documented one',
