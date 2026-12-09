@@ -36,9 +36,11 @@ swap to JOY_START.
 
 The GG button map is **inverted** vs the libretro names (same genesis_plus_gx
 core as SMS). Button 1 (main fire) is libretro **b**, button 2 is libretro **a**
+
 - so `input({op:'set', a:true})` presses button **2**, not button 1 (`JOY_B1`).
 
 Fix:
+
 - Button 1 (`JOY_B1`) → `input({op:'set', ports:[{b:true}]})` or `{west:true}`
 - Button 2 (`JOY_B2`) → `{a:true}` / `{east:true}`
 - START → `{start:true}`

@@ -4,7 +4,7 @@ This is an implementation of the single player card game, Scoundrel.
 
 # Tech
 
-This is a typescript project using nvm and node 26. The user interface is separate from the game logic. There are two user interfaces in TypeScript: a command line terminal one and a web frontend that plays on a phone. There are also two cartridge ports, in C: a Super Nintendo one in `snes/`, and a Game Boy one in `gb/`.
+This is a typescript project using nvm and node 26. The user interface is separate from the game logic. There are two user interfaces in TypeScript: a command line terminal one and a web frontend that plays on a phone. There are also three cartridge ports, in C: a Super Nintendo one in `snes/`, a Game Boy one in `gb/`, and a Sega Game Gear one in `gamegear/`.
 
 Unit tests and mutation tests are a must. We want good code quality.
 
@@ -17,6 +17,7 @@ Unit tests and mutation tests are a must. We want good code quality.
 - `snes/src/ui/snes` — the cartridge UI on PVSnesLib: sprites, the text console, the pad. No game rules of its own.
 - `gb/src/game` — the same C rules again, a **byte-identical copy** of `snes/src/game`, compiled for the Game Boy's sm83. A test diffs the two trees, so the two cartridges cannot drift into two rulebooks.
 - `gb/src/ui/gb` — the cartridge UI on the Game Boy's tile map: 20×18 tiles, the card faces and glyphs as background tiles, the cursor as sprites, the `JOYP` pad. No game rules of its own.
+- `gamegear/src/game` — the same C rules a third time, a **byte-identical copy** of `snes/src/game`, compiled for the Game Gear's Z80 by the same test that diffs the other two.
 
 ## Scripts
 
@@ -122,9 +123,9 @@ The user receives negative score for the sum of all monsters remaining in the du
 
 # Cartridge Ports
 
-The rules exist twice in C — `snes/src/game` and `gb/src/game`, a byte-identical copy — beside the
-TypeScript original, so they are tested as one thing. `snes/fixtures/cases.txt` is a set of scenarios
-all three implementations read, and the checksum at the end of the file proves the runners read the
+The rules exist three times in C — `snes/src/game`, `gb/src/game` and `gamegear/src/game`, byte-identical
+copies — beside the TypeScript original, so they are tested as one thing. `snes/fixtures/cases.txt` is a
+set of scenarios all four implementations read, and the checksum at the end of the file proves the runners read the
 same bytes. That file is the oracle: when a rule changes, it changes first, regenerated from the
 TypeScript by `node snes/tools/gen_fixtures.mjs`.
 
@@ -153,8 +154,23 @@ layout, the frame budget, the build manifest, and the platform's traps as they w
 - `./gb/tools/gb.sh art` — regenerate the tile pool, then check it (a tile index that points at the wrong bitmap is silent on this platform)
 - `./gb/tools/gb.sh rom` — the romdev build manifest `scoundrel.gb` is made from, and the eight checks the ROM is held to on the emulator
 
-A rule change is finished when both sides are green: `npm test`, `make -C snes/test test`,
-`make -C gb/test test`, and the mutation gate — on both engine copies — still killing every mutant.
+## Game Gear
+
+`gamegear/` is the same game on a Game Gear: 32 KB, Z80, 12-bit colour, the cards and text as
+background tiles from a generated 256-tile pool and the cursor as four sprites, laid out for the
+console's visible **160×144** window — 20 columns × 18 tiles, the Game Boy's grid, at name-table column
+6, row 3. `gamegear/README.md` is that port's document — the work-RAM pages, the frame boundary as the
+hardware answers it, the tear budget, the build manifest, and the platform's traps as they were met.
+
+- `make -C gamegear/test test` — the rules unit tested (153 580 checks), the screens against a mocked Game Gear runtime (3 216), the shared scenarios (878), and the engine sync (8 files, byte for byte against the SNES port)
+- `./gamegear/tools/gg.sh mutation` — the same 159 wrong rules, applied to this engine copy: **159 killed**
+- `./gamegear/tools/gg.sh art` — regenerate the tile pool, then check it, and `format`/`cram` — what the emulator's own picture says the tile format and the palette are
+- `./gamegear/tools/gg.sh rom` — the romdev build manifest `scoundrel.gg` is made from, the header step that makes the image a Game Gear cartridge, and the 19 checks the ROM is held to on the emulator
+- `./gamegear/tools/gg.sh shot FILE --expect TEXT` — a screenshot decoded back into 18 rows of 20 characters, so a claim that the cartridge draws a screen is a string match on the picture: the room decodes as `8D 10H 10C QC` and the end panel as `THE AS HITS YOU FOR 10` — the face's own spelling of the card, which is the notation every card name on this port uses
+
+A rule change is finished when all four sides are green: `npm test`, `make -C snes/test test`,
+`make -C gb/test test`, `make -C gamegear/test test`, and the mutation gate — on all three engine
+copies — still killing every mutant.
 
 # Web UI
 

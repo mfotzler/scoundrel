@@ -7,3 +7,9 @@ reports/
 
 # host binaries the SNES port's tests compile into (snes/test/Makefile)
 /build/
+
+# what the cartridge gates measure into: screenshots, probe dumps, the ROM under test (gb/build,
+# gamegear/build) - regenerable from the tools, and the docs quote the numbers, not the bytes
+gb/build/
+gamegear/build/
+__pycache__/

@@ -111,13 +111,13 @@ $01-$05  GG-specific: link cable, sound balance, etc.
 ### Driving input over MCP - the button map is INVERTED
 
 Game Gear runs on genesis_plus_gx, which maps the two face buttons onto libretro
-the *opposite* of the obvious way (verified live against the core - same as SMS):
+the _opposite_ of the obvious way (verified live against the core - same as SMS):
 
-| Physical button | `input({op:'set', ...})`  | spatial / native |
-|-----------------|-------------------|------------------|
-| Button 1 (main fire) | `{ b: true }` | `{ west: true }` · `input({op:'press', button:'1'})` |
-| Button 2             | `{ a: true }` | `{ east: true }` · `input({op:'press', button:'2'})` |
-| START               | `{ start: true }` | - |
+| Physical button      | `input({op:'set', ...})` | spatial / native                                     |
+| -------------------- | ------------------------ | ---------------------------------------------------- |
+| Button 1 (main fire) | `{ b: true }`            | `{ west: true }` · `input({op:'press', button:'1'})` |
+| Button 2             | `{ a: true }`            | `{ east: true }` · `input({op:'press', button:'2'})` |
+| START                | `{ start: true }`        | -                                                    |
 
 **The trap:** `input({op:'set', a: true})` presses **button 2**, not button 1. For the
 main fire use `{ b: true }` / `{ west: true }`. Prefer spatial names or

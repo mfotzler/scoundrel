@@ -37,15 +37,17 @@ The name table is 32×28 and **two bytes a cell** (9-bit tile index + attributes
 VRAM `$3800`. Tiles are 8×8, **4bpp planar, 32 bytes** each; the palette is CRAM, 32 entries × 2
 bytes, 4 bits per channel, BG entries 0–15 and sprite entries 16–31.
 
-The VDP's bases are set by registers the core reads back: the scaffold's `R4 = R6 = 0xFF` reports
-**BG tile data at `$2000`** and **sprite tile data at `$2000`** — one shared bank of 256 tiles. The
-runtime's comment says R4=0xFF means "$0000"; the core's `frame({op:'verify'}).render` says `$2000`,
-and the core is the ground truth.
+The VDP's bases are set by registers the core reads back, and the port sets `R4 = R6 = 0x00`: the
+core then reports **BG tile data at `$0000`** and **sprite tile data at `$0000`** — one shared bank
+of 256 tiles, the pattern table, written by 8 192 port writes at the boot. The forked scaffold ran
+`R4 = R6 = 0xFF`, whose `frame({op:'verify'}).render` reported `$2000`, and its runtime's comment
+claims 0xFF means `$0000`; it does not, and the core is the ground truth. The bank the SAT reads is
+this bank, so a sprite tile number is a map tile number and one pool serves both.
 
 ### One tile pool, sprites inside the bank the VDP reads
 
 Like the GB's single 4 KB block, this port keeps **one** 256-tile pool in the bank the VDP reports
-reading (the scaffold's `$2000`), for the map and the sprites both. A sprite tile above the bank the
+reading (the pattern table at `$0000`), for the map and the sprites both. A sprite tile above the bank the
 SAT reads is a blank sprite, so the constraint is asserted by the host suite and re-measured on the
 emulator, as the GB's `tile < 128` rule is.
 
@@ -59,13 +61,23 @@ does and the gate re-checks.
 
 ### Redraw is diffed, and the vblank budget is measured, not assumed
 
-The GG's vblank is ~70 scanlines ≈ 15.9 k cycles; a whole name table is 1 792 port writes. The
-scaffold's own comment says a whole well fits one vblank and the NES version needed a per-row queue —
-which is a claim about a *small* repaint. The port publishes what it costs: the flush's start and end
-scanline, from the V/H counters at `$7E`/`$7F`, the bytes sent, the rows marked dirty, and whether the
-last byte left the blanking. If a full map upload does not fit, the row stream is what fixes it, and
-the probe is what says whether it does. Idle frames write **nothing** to VRAM: 0 map bytes, 0 tiles,
-and 0 tiles is not 16 384.
+The GG's blanking is lines 192..261 — 70 scanlines ≈ 15.9 k cycles; a whole visible name table is
+1 152 port writes (18 rows × 64 bytes) and the sprite table 192. The scaffold's own comment says a
+whole wall fits one vblank, which is a claim about a _small_ repaint, and the cartridge said no: with
+the 18-row flush as the budget, the probe read the flush entering at scanline **224** and its last
+byte leaving at **96** — inside the picture — and `flush_outside`, the count of frames whose last byte
+landed back in the window, grew by four on every screen change. The port publishes what it costs (the
+scanline the flush entered on, the scanline the last byte left on, the bytes sent, the rows marked
+dirty, the rows the budget left behind) and the budget is the measured number: **2 rows a flush**, 128
+writes, 193 → 232, 29 lines inside the blanking, `flush_outside` **0** at the title, in the room, over
+400 idle frames and through a run to death.
+
+The **frame boundary is the V-counter at `$7E`, not the `$BF` vblank flag**: measured, bit 7 of `$BF`
+is never raised on a Game Gear image in genesis_plus_gx, and the port that polled it parked in the
+poll for hundreds of frames with the core drawing merrily. The wait is two-stage (leave the blanking,
+then reach 192) and bounded at 20 000 polls, with the polls counted and published.
+
+Idle frames write **nothing** to VRAM: 0 map bytes, 0 rows, 0 sprite writes, and the counters say so.
 
 ### Input: B1 is the fire, START is on a port of its own
 
@@ -74,31 +86,36 @@ and 0 tiles is not 16 384.
 The core's mapping is inverted and documented: **button 1 is `b: true` / `west`**, button 2 is
 `a: true` / `east`, and `input({op:'layout', platform:'gg'})` is the map. The controls:
 
-| Button        | Action                                                                 |
-| ------------- | ---------------------------------------------------------------------- |
-| D-pad         | move the card cursor                                                   |
-| B1 (button 1) | engage the pointed card — the fire, `west` in the emulator             |
-| B2 (button 2) | toggle weapon mode, the same choice the SNES's Y and the GB's Select make |
-| START         | begin a run, and restart after the end screen                          |
-| Pause         | not modelled: the GG has no pause line in this port's read             |
+| Button        | Action                                                                |
+| ------------- | --------------------------------------------------------------------- |
+| D-pad         | move the card cursor                                                  |
+| B1 (button 1) | engage the pointed card — the fire, `west` in the emulator            |
+| B2 (button 2) | avoid the pointed card (the SNES's Y, the GB's B)                     |
+| UP            | toggle weapon mode — the SNES's Select, the GB's Select, on the d-pad |
+| START         | begin a run, and restart after the end screen; port `$00` bit 7       |
+| Pause         | not modelled: the GG has no pause line in this port's read            |
 
 ### Scope
 
 In: the engine, the 20×18 layout, four card faces at 5×5 tiles with a 16×16 centre icon, the HUD, the
-weapon-mode strip, the room's engagement list, the key legend, the title screen, the end screen,
-a frame-boundary-safe VRAM update, a cursor in OAM, the layout probe, PSG sound effects.
+weapon-mode strip, the room's engagement list, the key legend, the title screen, the end screen, a
+frame-boundary-safe VDP update (measured, not assumed), a cursor in the SAT, the layout probe.
+
+Out, now, that the plan had in: **PSG sound effects.** They need a channel driver and an arbiter; the
+PSG is write-only through `$7F`, the stereo mix is `$06`, and nothing in this port writes it, so the
+emulator's audio channel measures silent. Recorded in Phase 12.
 
 Out, deliberately, each a one-line entry in the record:
 
-| Omitted                | Reason                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------- |
-| SMS 256×192 layout     | The GG shows 160×144; the port lays out for the window it has                              |
+| Omitted                            | Reason                                                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| SMS 256×192 layout                 | The GG shows 160×144; the port lays out for the window it has                                        |
 | Palette fades, 32-colour gradients | The screen is read at its CRAM as the core reports it; ink and legibility are what the gates measure |
-| Music                  | SFX cover the actions; the bundled `gg_music` driver is the route if wanted                 |
-| Cart RAM save          | A run is a run; no `TMR SEGA` SRAM bit, no mapper battery                                  |
-| Mapper banking         | 32 KB fits the fixed banks; the scaffold's `binaryBytes` is 32 768 with a whole game in it   |
-| Gear-to-Gear 2P        | One console; the emulator has one GG                                                       |
-| The border registers   | `$C0`–`$C7` set the frame's colour; not needed to draw the window                           |
+| PSG SFX and music                  | No channel driver in this port: the PSG is write-only, and the audio channel is silent               |
+| Cart RAM save                      | A run is a run; no `TMR SEGA` SRAM bit, no mapper battery                                            |
+| Mapper banking                     | 32 KB fits the fixed banks; the scaffold's `binaryBytes` is 32 768 with a whole game in it           |
+| Gear-to-Gear 2P                    | One console; the emulator has one GG                                                                 |
+| The border registers               | `$C0`–`$C7` set the frame's colour; not needed to draw the window                                    |
 
 ### The screens have no rules, and the mock is the whole point
 
@@ -125,135 +142,189 @@ the compiler and the emulator are asked about. This phase exists to make the nex
 - [x] Read the bundled runtime as ground truth: `gg_hw.h` (`__sfr` ports), `vdp_init.c`,
       `load_tiles.c`, `load_palette.c`, `vblank_wait.c`, `joypad_read.c`, `sprite_table.c`,
       `gg_crt0.s`
-- [x] The VDP's real bases, from the core: BG tiles `$2000`, sprite tiles `$2000`, name table
-      `$3800`, SAT `$3F00`, sprite size 8×8, display enabled, vblank IRQ on
-- [ ] Probe: sizes of the state and every field the emulator checks (the OFF_\* list), `sizeof(void *)`
-- [ ] Probe: every pinned page's address **as the code computes it**, and the linker's `_DATA` extent
-- [ ] Probe: the calling-convention page — what a `uint16_t`, a `uint32_t` and a pointer argument
+- [x] The VDP's real bases, from the core, on **this** port's registers (`R4 = R6 = 0x00`): BG tile
+      data `$0000`, sprite tile data `$0000`, name table `$3800`, SAT `$3F00`/`$3F80`, 8×8 sprites
+- [x] Probe: sizes of the state and every field the emulator checks (the OFF_\* list), `sizeof(void *)`
+- [x] Probe: every pinned page's address **as the code computes it**, and the linker's `_DATA` extent
+- [x] Probe: the calling-convention page — what a `uint16_t`, a `uint32_t` and a pointer argument
       actually arrive as, read back through a pinned page
-- [ ] Probe: the frame — where `gg_vblank_wait` lands (scanline, via `$7E`/`$7F`), how many cycles the
-      tile, palette, name-table and SAT writes cost, how many map bytes a full upload is
-- [ ] Record: sdcc version, the source list and flags, the crt0, the ROM md5, the emulator core,
-      the header bytes — the manifest `tools/gb_rom.mjs`'s analogue prints
-- [ ] Test: **the layout probe's values equal the constants in `gg_layout.h`**, read from the running
+- [x] Probe: the frame — where the vblank wait lands (scanline, via `$7E`), how many polls it costs,
+      how many map bytes a row upload is, and what a whole-screen upload costs in scanlines
+- [x] Record: sdcc version, the source list and flags, the crt0, the ROM's sha256, the emulator core,
+      the header bytes — all printed by `tools/gg_rom.mjs`
+- [x] Test: **the layout probe's values equal the constants in `gg_layout.h`**, read from the running
       emulator
 
 ### Phase 0 record
 
-| Question: what is the toolchain, and what is the hardware? | |
-| ---------- | ------------ |
-| toolchain | sdcc (Z80 family C compiler, **4.5.0**), sdasz80, sdld — romdev's WASM, nothing installed |
-| core | **genesis_plus_gx** (gpgx), `mediaKind: cartridge`, framebuffer **160×144** |
-| scaffold ROM | 32 768 bytes, md5 `a22d69c7523e01e762486194b3734b96`, `TMR SEGA` at `$7FF0`, checksum `$7FFA = E94B`, `$7FFC..D = 00 7C` (region 7 export, size C = 32 KB) |
-| runs | `verified: true` after 120 frames, 3 distinct colours, display enabled, vblank IRQ on |
-| VDP bases, as the core reports them | BG tile data **`$2000`**, sprite tile data **`$2000`**, name table **`$3800`**, SAT **`$3F00`**, sprite size 8×8, BG scroll (0,0) |
-| window | 160×144 at hardware `(48,24)`; name-table col 6, row 3; **20 cols × 18 rows**, the GB grid |
-| tile format | 8×8, 4bpp planar, 32 bytes; name-table cells 2 bytes; 256 tiles in the shared bank |
-| palette | CRAM 64 bytes, 32 entries, 4 bits per channel, entry low `(g<<4)|r`, high `b`; BG 0–15, sprites 16–31 |
-| SAT | 64 slots: Y at `$3F00`+slot, then (X, tile) pairs at `$3F80`; `$E0` hides a slot, `$D0` **terminates** the scan |
-| frame | 262 lines × 228 cycles; 192 visible, ~70 blanking; V counter `$7E`, H counter `$7F`; vblank flag is bit 7 of a read from `$BF`, and reading clears it |
-| input | port `$DC`: UP DOWN LEFT RIGHT B1 B2 (active low); **START on port `$00` bit 7**; the core maps button 1 to `b`/`west`, button 2 to `a`/`east` |
-| crt0 | `gg_crt0.s`: vectors, IM1 IRQ at `$0038` (reads `$BF`, clears the flag, `ei/reti`), SP `$DFF0`, `_DATA` zeroed, `_INITIALIZER` copied, `_CODE` from `$0100` |
-| one trap, in the donor | the lint's **critical** `WILL HANG: uint8 loop counter 'i' with bound 768` at `main.c:74` is the scaffold's own comment *quoting* the footgun, not code. The rule is real (SDCC z80 gives no warning for a wrapped `uint8` bound); the line number is in a comment block |
-| not installed | nothing. No host compiler, no host emulator; romdev's WASM toolchain and core |
+| Question: what is the toolchain, and what is the hardware? |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| toolchain                                                  | sdcc (Z80 family C compiler, **4.5.0**), sdasz80, sdld — romdev's WASM, nothing installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| core                                                       | **genesis_plus_gx** (gpgx), `mediaKind: cartridge`, framebuffer **160×144**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| scaffold ROM                                               | 32 768 bytes, md5 `a22d69c7523e01e762486194b3734b96`, `TMR SEGA` at `$7FF0`, checksum `$7FFA = E94B`, `$7FFC..D = 00 7C` (region 7 export, size C = 32 KB)                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| this port's ROM                                            | 32 768 bytes; linked sha256 `fa637c22902e724b…` (two builds, two paths, identical), after the header step `8fb0ff4bd460e59c…`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| runs                                                       | `verified: true` after 120 frames, 10 distinct colours, `#ffffff` over 79 % of the window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| VDP bases, as the core reports them with `R4 = R6 = 0x00`  | BG tile data **`$0000`**, sprite tile data **`$0000`** (one 256-tile pattern table), name table **`$3800`**, SAT **`$3F00`** (Y, stride 1) and **`$3F80`** ((X, tile), stride 2), sprite size 8×8                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| window                                                     | 160×144 at hardware `(48,24)`; name-table col 6, row 3; **20 cols × 18 rows**, the GB grid                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| tile format                                                | 8×8, **4bpp planar**, 32 bytes, four bitplanes a row, MSB the leftmost pixel — measured by `tools/gg_tile_format.mjs`: PLANAR 360/360 cells of the window, 24 non-blank tiles, every other layout 151/360 with 0 non-blank tiles; name-table cells 2 bytes                                                                                                                                                                                                                                                                                                                                                         |
+| palette                                                    | CRAM 64 bytes, 32 entries, 4 bits a channel, entry low byte is r with g in its high nibble and entry high byte is b (the high nibble of the blue reads back 0); BG entries 0-15, sprite entries 16-31                                                                                                                                                                                                                                                                                                                                                                                                              |
+| SAT                                                        | 64 slots: Y at `$3F00`+slot, then (X, tile) pairs at `$3F80`; `$E0` hides a slot, `$D0` **terminates** the scan; the VDP draws at Y+1, and `sprites({op:'inspect'})` reports that                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| frame                                                      | 262 lines × 228 cycles; 192 visible, blanking 192..261; V counter `$7E`, H counter `$7F` (a write is the PSG)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| frame boundary, measured                                   | **the `$BF` vblank flag's bit 7 is never raised on a Game Gear image in this core.** The port polled it and parked: PC `$02C4` (`in a,($BF)`, `rlca`, `jr nc,$2C4`) for hundreds of frames, A `$3E`/`$1F`, the probe's `frames` frozen at 166, the core drawing all the while, `verified: true` throughout. The wait reads `$7E` instead: leave the blanking, then reach 192, bounded at 20 000 polls, and publishes the polls (74..239 typical, max 661 over a run, and `vblank_spins` as a running wrapping `uint16`: 32 047 → 61 606 over 400 idle frames, so only its difference over a window means anything) |
+| input                                                      | port `$DC`: UP DOWN LEFT RIGHT B1 B2 (active low); **START on port `$00` bit 7**; the core maps button 1 to `b`/`west`, button 2 to `a`/`east`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| crt0                                                       | `gg_crt0.s`: vectors, IM1 IRQ at `$0038`, SP `$DFF0`, `_DATA` zeroed, `_INITIALIZER` copied, `_CODE` from `$0100`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| work RAM, as the code computes it                          | `_DATA` `$C000` + **386** (asked of `sdld` in assembly, published by the probe), staged SAT `$D000`, probe `$D100`, staged map `$D300`, calltest `$DA80`, state `$DB00`, stack from `$DFF0`                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| pages are addresses, not annotations                       | SDCC's `__at` on a page placed the object at **`$0000`** with no warning and no link error — the sibling port's trap, reproduced here and answered the same way: every page is a literal address cast to a pointer, and the probe publishes what the code computed                                                                                                                                                                                                                                                                                                                                                 |
+| one trap, in the donor                                     | the lint's **critical** `WILL HANG: uint8 loop counter 'i' with bound 768` at `main.c:74` is the scaffold's own comment _quoting_ the footgun, not code. The rule is real (SDCC z80 gives no warning for a wrapped `uint8` bound); the line number is in a comment block                                                                                                                                                                                                                                                                                                                                           |
+| a build-shape trap                                         | romdev compiles every source as **one** translation unit (`/work/main.c`), so a file-scope `static` that shares a name with a struct member fails to resolve (`'_sat_dirty' not a structure/union member`); names are unique across the port's sources                                                                                                                                                                                                                                                                                                                                                             |
+| not installed                                              | nothing. No host compiler, no host emulator; romdev's WASM toolchain and core                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## Phase 1 — the engine, byte-identical, and its tests
 
-- [ ] Copy `snes/src/game` into `gamegear/src/game`; **zero edits**, and the copy is a commit of its own
-- [ ] `tools/engine_sync.mjs`: every file's bytes equal the SNES port's, each hash printed
-- [ ] `test/test_rules.c` runs the SNES port's rules suite over this copy
-- [ ] `test/fixtures.c` reads `../snes/fixtures/cases.txt` — the same 878 shared checks
-- [ ] `tools/mutate.mjs` applies `snes/tools/mutants.tsv` to a **copy** of this tree, builds with
-      sdcc where the gate is host C, and runs `make gate`
-- [ ] Test: rules **153 580** checks, fixtures **878**, sync **8 files**, mutation **159 mutants,
-      159 killed**, tree proven untouched after the run
+- [x] Copy `snes/src/game` into `gamegear/src/game`; **zero edits**, and the copy is a commit of its own
+- [x] `tools/engine_sync.mjs`: every file's bytes equal the SNES port's, each hash printed
+- [x] `test/test_rules.c` runs the SNES port's rules suite over this copy
+- [x] `test/fixtures.c` reads `../snes/fixtures/cases.txt` — the same 878 shared checks
+- [x] `tools/mutate.mjs` applies `snes/tools/mutants.tsv` to a **copy** of this tree, builds with
+      the host compiler (the gate is host C), and runs `make gate`
+- [x] Test: rules **153 580** checks, fixtures **878**, sync **8 files byte for byte**, UI **3 216**,
+      mutation **159 mutants, 159 killed**, tree proven untouched after the run
 
 ## Phase 2 — art: 4bpp, 16 colours, and a gate that reads the ROM
 
-- [ ] `tools/make_art.py` generates the tile set as 4bpp planar bytes: the ASCII glyph set, four card
+- [x] `tools/make_art.py` generates the tile set as 4bpp planar bytes: the ASCII glyph set, four card
       frames, four 16×16 centre icons (four tiles each, doubled from their 8×8 spec, as on the GB),
-      the suit silhouettes, the weapon, the potion, the cursor corner
-- [ ] The palette: BG entries 0–15, sprite entries 16–31, CRAM's 4-bit ramp (0/85/170/255 as the
-      core decodes them), the suits coloured by kind — hearts, diamonds, spades, clubs
-- [ ] `tools/check_art.py`: the tiles decode, no tile runs past the bank, the 16×16 icons' ink equals
+      the suit silhouettes, the weapon, the potion, the cursor corners
+- [x] The palette: BG entries 0–15, sprite entries 16–31, CRAM's 4-bit ramp, the suits coloured by
+      kind — hearts red (entry 5, `#ee2222`), diamonds gold (6, `#ffcc11`), spades ink (3, `#000000`),
+      clubs green (7, `#22aa33`), the cursor yellow (17, `#ffff22`)
+- [x] `tools/check_art.py`: the tiles decode, no tile runs past the bank, the 16×16 icons' ink equals
       their 8×8 spec doubled, every glyph has ink, every inked pixel is readable against the palette
       entries it draws with
-- [ ] Test: **the art gate passes**, and the tile count is under the bank
+- [x] Test: **the art gate passes**, and the tile count is under the bank — **144 tiles of 256**, 8 192
+      bytes, palette 64 bytes; the emulator's CRAM read back equals `assets/art.c` byte for byte
+      (`tools/gg_cram.mjs`), 17 distinct colours, every level a multiple of 17
 
 ## Phase 3 — the screens
 
-- [ ] `src/ui/gg/screen.c` stages a 32×28 map in RAM and a SAT, and uploads in the vblank — the
+- [x] `src/ui/gg/screen.c` stages a 32×28 map in RAM and a SAT, and uploads in the vblank — the
       staged map, not the VDP, is the source of truth
-- [ ] The HUD, the room, the four faces, the weapon-mode strip, the engagement list, the legend, the
+- [x] The HUD, the room, the four faces, the weapon-mode strip, the engagement list, the legend, the
       title, the end panel; all wording on the state's fields
-- [ ] Redraw is diffed: the same state paints **zero map bytes**
-- [ ] `test/mock/`: the ports, the VDP, the counters, the pad in software; the screens and the shim
+- [x] Redraw is diffed: the same state paints **zero map bytes**
+- [x] `test/mock/`: the ports, the VDP, the counters, the pad in software; the screens and the shim
       compile on the host
-- [ ] `test/test_ui.c`: the whole matrix over the mock — every state, every action, the wording read
+- [x] `test/test_ui.c`: the whole matrix over the mock — every state, every action, the wording read
       back off the tiles, **each card face read back as its own rank and suit**, the 16×16 centre read
       back as all four cells, the cursor's four sprites, no line asking for more than 20 columns,
       map bytes bounded by the row stream, an idle frame writing nothing, sprite tiles in the bank
       the SAT reads
-- [ ] Test: **screens and UI green on the mock**, with the face's rank, letter and centre asserted
-      tile by tile
+- [x] Test: **screens and UI green on the mock** — **3 216 checks** — with the face's rank, letter and
+      centre asserted tile by tile, and the two frame facts the cartridge measured written as
+      predicates: an idle frame uploads **no** sprite bytes, and the row stream finishes
 
 ## Phase 4 — the layout, pinned, and published
 
-- [ ] `src/ui/gg/gg_layout.h`: one file, the whole work-RAM layout — the staged SAT, the probe, the
+- [x] `src/ui/gg/gg_layout.h`: one file, the whole work-RAM layout — the staged SAT, the probe, the
       staged map, the state, the calling-convention page — all above the linker's `_DATA`, below the
       stack at `$DFF0`, asserted at compile time
-- [ ] The state is pinned on both halves, and `play.c` reaches it through a **constant cast to a
+- [x] The state is pinned on both halves, and `play.c` reaches it through a **constant cast to a
       pointer**, not `&symbol` in a module that only declares it (the GB port's measured trap)
-- [ ] The probe reports the layout, the state's numbers, the flush's cost in scanlines and cycles, the
-      widest line, the map bytes and the counters, and its **own field offsets**, at a fixed byte
-- [ ] Test: **the probe's published addresses and sizes equal the constants**, read from the running
-      emulator, and the data segment ends below `$D000`
+- [x] The probe reports the layout, the state's numbers, the flush's cost in scanlines, the widest
+      line, the map bytes and the counters, the vblank wait's polls, and its **own field offsets**, at
+      a fixed byte
+- [x] Test: **the probe's published addresses and sizes equal the constants**, read from the running
+      emulator — probe `$D100` (394 bytes of the 512 reserved), staged SAT `$D000`, staged map
+      `$D300`, state `$DB00` beside play.c's cast `$DB00`, `state_boot_match` 1, `sizeof(game_state_t)`
+      75, `sizeof(void *)` 2, the 14 state offsets `0,1,2,15,16,20,21,65,66,67,69,70,71,74`, `_DATA`
+      `$C000 + 386` clearing to `$C182` — below every page, above none of them
 
 ## Phase 5 — the ROM, measured on the emulator
 
-- [ ] `tools/gg_rom.mjs`: the manifest (every source, the crt0, the flags, the ROM md5, the header
-      bytes) **and** the emulator checks — `loadMedia` + `frame` + `memory` + `background` + `sprites`
-- [ ] Header: `TMR SEGA` at `$7FF0`, the checksum at `$7FFA` recomputed from the image, no SRAM bit
-- [ ] The probe's page reads as the layout says; the staged map equals the name table the VDP draws,
-      cell for cell, all 1 792 bytes
-- [ ] The CRAM as the core decodes it equals the palette the ROM wrote; the SAT equals the staged SAT
-- [ ] A screenshot, decoded cell by cell against `assets/art.h`: the title, the HUD, the faces, the
+- [x] `tools/gg_rom.mjs`: the manifest (every source, the crt0, `codeLoc 0x100`, the header step)
+      **and** the emulator checks — `loadMedia` + `frame` + `memory` + `sprites` + the decoders
+- [x] Header: `node gamegear/tools/gg_header.mjs` fills `$7FFD` with `$58` (`$7FFA` is the link's
+      `0x58` already), leaves the build's `$7FFF = 0x7c` (region 7 Game Gear, size C 32 KiB) alone — it
+      is the byte that selects the console — and recomputes the checksum from the whole image: the
+      link's `$7FFB/$7FFC` is `0xb100`, the true sum `0xb45f`, the cart's `0xb4b7`
+- [x] The probe's page reads as the layout says; the staged map equals the name table the VDP draws,
+      cell for cell — **0 of 576 cells** of the visible rows differ, at the title, in the room, after
+      400 idle frames and after 12 cursor moves
+- [x] The CRAM as the core holds it equals the palette the ROM wrote (64/64 bytes); the SAT equals the
+      staged SAT (0 of 192 bytes)
+- [x] A screenshot, decoded cell by cell against `assets/art.c`: the title, the HUD, the faces, the
       legend — 20 columns of text read back as text
-- [ ] Test: **every check on the ROM is measured, not asserted from source**, and the decoded screen
-      spells the words it is supposed to
+- [x] Test: **every check on the ROM is measured, not asserted from source** — **19 checks** in
+      `gg_rom.mjs`, each with the numbers it measured off `8fb0ff4b…`, and the decoded screens spell
+      the words they are supposed to: the title `SCOUNDREL / A CARD CRAWL / SEED 12345 / PRESS START`,
+      the room `HEALTH 20/20 DECK 40` and the faces, the end panel `SCORE -172 / MONSTERS LEFT 172 /
+SEED 3380 / THE AS HITS YOU FOR 10`
 
 ## Phase 6 — the window: 160×144, in hardware coordinates
 
-- [ ] Every sprite coordinate is a **hardware** coordinate: the visible region is `x ∈ [48,207]`,
+- [x] Every sprite coordinate is a **hardware** coordinate: the visible region is `x ∈ [48,207]`,
       `y ∈ [24,167]`, and `sprites({op:'inspect'})` reports them in those terms
-- [ ] Test: **the cursor's four sprites sit at the pointed card in the window**, measured from the SAT
-      and the decoded screenshot, and hidden (Y `$E0`, not `$D0`) at the title and on the end screen
+- [x] Test: **the cursor's four sprites sit at the pointed card in the window** — Y `64,64,96,96`, X
+      `48,80,48,80`, tiles `12,13,14,15`, the corners of the card at visible `(0,5)`; the inspector
+      reports the same at y 65/97 (the VDP draws at Y+1) with 60 slots parked at Y `$E0`; at the title
+      all four are parked and the inspector reports 64 hidden — and hidden is `$E0`, never `$D0`, which
+      ends the renderer's scan
 
 ## Phase 7 — the frame, measured
 
-- [ ] The probe's numbers: the scanline `gg_vblank_wait` returns on, and the cycles the palette, tile,
-      map and SAT writes cost, read from `$7E`/`$7F`
-- [ ] The map upload fits the blanking, or a row stream makes it fit; the probe counts the frames whose
-      last byte left the blanking, and the gate asserts the count stays 0
-- [ ] Test: **a frame runs the rules, draws and flushes in the blanking**, idle frames send 0 map bytes,
-      0 tiles, and the frame cost measured in ms
+- [x] The probe's numbers: the scanline the vblank wait returns on (**193**), the polls it spends
+      (74..239 in play, max 661, bound 20 000), and the scanlines the sprite-plane upload costs
+      (**14**: 193 → 207 for 18 writes)
+- [x] The map upload fits the blanking **as a row stream**: 2 rows (128 writes) a flush, entering at
+      **193** and leaving at **232**, 29 lines inside 192..261; a deal's 16 dirty rows drain 2 a flush
+      — 8 flushes — with `map_dropped` counting the deferrals (8 → 16 across a deal), and the map page
+      against VRAM measures the stream in flight: the cells that disagree climb 92, 238, 255, 185, 195,
+      195, 216, 228, 256, **266** of 576 over the ten frames after START and reach 0 once it settles;
+      `flush_outside` — the frames whose last byte landed back in the picture — is **0** at the title,
+      in the room, over 400 idle frames and through a run to death. **A streamed frame is not a VDP
+      frame**: while a deal drains, the probe's `frames` moves 107 → 112 across 13 stepped VDP frames,
+      each flush waiting its own vblank, so a screen change is ~20 VDP frames and the gate settles 60
+      before reading the planes. The whole-screen budget measured 224 → 96 and grew that counter by
+      four a screen
+- [x] Test: **a frame runs the rules, draws and flushes in the blanking**; idle frames send 0 map bytes,
+      0 rows and 0 sprite writes (`sat_flushes` 2 → 2, `sat_bytes` 24 → 24 over 400 frames, `frames`
+      135 → 535); a frame costs **0.221 ms** of a 16.7 ms frame (`frame({op:'timing'})`, 300 frames,
+      min 0.181, p50 0.194, p95 0.267, p99 0.342, exclusive, not noisy; the core renders on the CPU, so
+      `gpuMs` says there is nothing to time); 900 frames of a live run pass `frame({op:'flash'})`
+      (motion 0.00071, 1 region flash, 0 red, 0 fields, no flicker, hardest two-frame rise 0.197) with
+      the 8 Hz control failing as it must (8, 8 red, 8 fields, flicker 0.211 at 8.0 Hz)
 
 ## Phase 8 — a game you can play, scripted on the cartridge
 
-- [ ] `tools/gg_rom.mjs` drives the ROM: START, move the cursor, engage, weapon mode, a run to the end
-      screen, with the checks in the tasks' order
-- [ ] The scripted run asserts through the **probe's published state numbers**, not a symbol table
-- [ ] The end screen names the card that ended the run, on the same notation as the face
-- [ ] Test: **a scripted playthrough from boot to the end screen, health 20 → 0, measured on the ROM**
+- [x] The manifest's checks drive the ROM: START, the row stream settling, the cursor, weapon mode
+      (UP), engage (B1), a run to the end screen, in the tasks' order
+- [x] The scripted run asserts through the **probe's published state numbers**, not a symbol table,
+      and the same numbers off the state's own page
+- [x] The end screen names the card that ended the run, on the same notation as the face — the name
+      comes from `card_face`, the face's own spelling (see Phase 10: the raw rank reached a shipped
+      screen and printed `THE 14S` for a card the face calls `AS`)
+- [x] Test: **a scripted playthrough from boot to the end screen, health 20 → 0, measured on the ROM**
+      — four B1 presses on seed 3 380 (the START of frame 95, the seed the panel prints): health 20,
+      20, 20, 10, **0**; room 4, 3, 2, 4, 3; deck 40, 40, 40, 37, 37; engaged 0, 1, 2, 0, 1; the deck's
+      and room's sums 4 964, 4 894, 4 886, 4 686, 4 546; `status` 2 at the fourth; score 65 350 →
+      65 364, the bits of −186 → −172, the number the panel prints beside MONSTERS LEFT 172. Measured
+      twice on the same ROM and identical. The dealt game reads 4 964 — the 44 **live** packed card
+      bytes, once each — off the probe **and** off the page (the deck array's 44 slots add to more:
+      `deck_length` is 40 of 44), and a second deal reads 4 495 + 469 = 4 964 with a different
+      distribution, seed 875
 
 ## Phase 9 — gates, docs, honesty
 
-- [ ] `tools/gg.sh` runs the suites, the art gate, the mutation gate, the manifest and the emulator
-      gate; `tools/screen_text.mjs` decodes a screenshot's 8×8 cells back into tiles and text
-- [ ] `gamegear/README.md`: what is done, what is open, and what each number is
-- [ ] Every claim in the README is traceable: engine copy → the sync test; "the screens draw the
-      state" → `test_ui.c` over the mock; "the ROM draws a real game" → `tools/gg_rom.mjs`
-- [ ] Test: **all gates pass, and no doc claims more than the gates measure**
+- [x] `tools/gg.sh` runs the suites (`test`, `gate`), the art gate (`art`), the mutation gate
+      (`mutation`), the manifest and header check (`rom`), and the screenshot, tile-format, probe and
+      CRAM decoders (`shot`, `format`, `probe`, `cram`)
+- [x] `gamegear/README.md`: what is done, what is open, and what each number is
+- [x] Every claim in the README is traceable: engine copy → the sync test; "the screens draw the
+      state" → `test_ui.c` over the mock; "the ROM draws a real game" → `gg_rom.mjs`'s checks
+- [x] Test: **all gates pass, and no doc claims more than the gates measure** — the README's numbers
+      are the checks' numbers, and the omissions the tooling cannot see past (PSG sound, cart-RAM
+      best score, the SMS 256×192 layout, a real-device frame rate) are listed as absent, in the
+      README and in Phase 12
 
 ## Phase 10 — the face, 16×16, measured (the GB port's Phase 10, on this hardware)
 
@@ -261,25 +332,35 @@ The Game Boy report is the player's: a suit silhouette in one 8×8 cell of a 40�
 identify. The GG draws the same face at 160 px wide with 4bpp colour, so the same fix is available
 and the same gate can prove it.
 
-- [ ] The centre icon is **16×16**: four tiles, doubled from the 8×8 spec, in the bank the VDP reads
-- [ ] The face spells its suit as a **letter** — `2H`, `10S`, `KC` — the alphabet the HUD, the
+- [x] The centre icon is **16×16**: four tiles, doubled from the 8×8 spec, in the bank the VDP reads
+- [x] The face spells its suit as a **letter** — `2H`, `10S`, `KC` — the alphabet the HUD, the
       engagement list and the end screen already use (`suit_letter(card)`)
-- [ ] The engaged ring sits where the icon is not
-- [ ] `tools/check_art.py`: the 16×16 icons' ink equals their 8×8 spec doubled, per suit, in the
+- [x] The engaged ring sits where the icon is not
+- [x] `tools/check_art.py`: the 16×16 icons' ink equals their 8×8 spec doubled, per suit, in the
       palette it draws with
-- [ ] `test/test_ui.c`: the face read back as rank **and letter** and all four centre cells, the deck
+- [x] `test/test_ui.c`: the face read back as rank **and letter** and all four centre cells, the deck
       walked to prove the letter is the kind the rules use (potion H, weapon D, monster S or C)
-- [ ] Test: **a room decoded off a screenshot spells its cards** — `3S`, `KC`, `6S`, `9H` — with a
-      16×16 shape under each, and the end screen names the killer in the same notation
+- [x] One spelling for a card's name: `card_face` (rank as the face spells it — A, 2..10, J, Q, K —
+      then the suit's letter), used by the faces, the weapon strip, the engagement list and the card
+      that ends a run. The suite **asks the screens** for the name (`card_face`, `card_rank_face`)
+      instead of keeping its own copy, so a screen that spells it a second way fails
+- [x] Test: **a room decoded off a screenshot spells its cards** — measured `8D`, `10H`, `10C`, `QC`,
+      each with its 16×16 shape under it — and the end screen names the killer in the same notation:
+      **`THE AS HITS YOU FOR 10`** for the rank-14 spade that ended the run. The rule, caught on the
+      cartridge: the build before printed `THE 14S HITS YOU FOR 10`, a card no face on the table says
+      (the SNES port prints 11..14 as numbers and its faces do too, so that is its notation)
 
 ## Phase 11 — gates closed, docs as the measured truth
 
-- [ ] The five gates, run in one pass, with their numbers written into the docs
-- [ ] The emulator gate's checks, each with the value it measured
-- [ ] `README.md` and this file state the state of the port as the gates measured it, with the same
+- [x] The five gates, run in one pass, with their numbers written into the docs: rules **153 580**,
+      fixtures **878**, sync **8 files**, UI **3 216**, mutation **159 mutants / 159 killed**, and the
+      ROM's **19** emulator checks
+- [x] The emulator gate's checks, each with the value it measured, in `tools/gg_rom.mjs`
+- [x] `README.md` and this file state the state of the port as the gates measured it, with the same
       numbers, and the omissions listed
 
 ## Phase 12 — later, and honest about being later
 
-- PSG music, a colour-driven title shell, the border registers, cart-RAM best score through the Sega
-  mapper, SMS 256×192 support
+- PSG music (the port plays no sound: the PSG is write-only through `$7F`/`$06` and nothing here
+  drives it), a colour-driven title shell, the border registers `$C0`–`$C7`, cart-RAM best score
+  through the Sega mapper, SMS 256×192 support, and a Master System build
