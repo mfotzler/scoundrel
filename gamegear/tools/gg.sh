@@ -79,6 +79,10 @@ rom)
     # Game Gear's signature bytes empty - so the manifest names a post-build step, gg_header.mjs,
     # and `rom` verifies the ROM in the tree against it. A ROM that has not had the step run fails
     # here, which is the point: the header is what makes the image a Game Gear cartridge.
+    # `--json-out` first, so the handoff file the agent that drives romdev reads is this tree's
+    # recipe: it is a build artifact, and a stale one names sources the migration deleted - it did,
+    # on 2026-12-09, naming `gamegear/src/game/*.c` after the engine moved to `common/src/game`.
+    node "$GG/tools/gg_rom.mjs" --json-out
     node "$GG/tools/gg_rom.mjs"
     if [ -f "$GG/scoundrel.gg" ]; then
         node "$GG/tools/gg_header.mjs" --check

@@ -673,3 +673,18 @@ cartridge before and after.
 - [x] Not rewritten: the dated claims in phases 15-17 that compared a built cart "byte-identical
       to the committed carts" were measurements on their dates. This phase is the date on which
       that sentence stopped describing the tree.
+- [x] **The record's hash is a build of this tree, measured today**: the manifest `gg.sh rom`
+      prints, built by romdev to `/tmp/gg-fresh/scoundrel.gg`, is 32 768 B at `e160f911ab1d5148…`
+      from the link, and `tools/gg_header.mjs` on that file lands it on **`1af2676e08ea9b13…`** —
+      byte for byte the cart that was in git, and the hash the record quotes. The tree's cart is
+      untouched, and `tools/gg_header.mjs --check` passes it. Untracking is therefore a real
+      handoff: the recipe reproduces the artifact, not merely claims to.
+- [x] The fresh build found a defect, and it is fixed here. `gamegear/build/manifest.json` is the
+      handoff file `tools/gg_rom.mjs --json-out` writes for the runtime that drives romdev, and it
+      was **stale**: it named `gamegear/src/game/cards.c` and its three siblings, paths phase 15
+      deleted. Nothing noticed, because it is a gitignored artifact and `gg.sh rom` only printed the
+      recipe. `gg.sh rom` now runs `--json-out` before it prints, so the manifest on disk is this
+      tree's — measured: every source it names exists, and the four engine entries are
+      `common/src/game/*.c`. It was a trap for whoever built next: the stale manifest compiles the
+      **pre-migration** engine, which is byte-identical, so a build from it would have reproduced
+      `1af2676e…` and proved nothing — a gate that cannot pass a bug cannot catch one.
