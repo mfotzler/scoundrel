@@ -1,8 +1,12 @@
-# Build outputs - except the ROM of record, which the gates measure and the docs quote by hash, and
-# the diagnostic cartridge, which is the thing you hand a player whose screen is garbled
+# Build outputs - including the cartridge. `scoundrel.gg` is built fresh from source: the manifest
+# `tools/gg_rom.mjs` prints (romdev's WASM SDCC 4.5.0, `gg_crt0.s` at codeLoc 0x100) plus the
+# `tools/gg_header.mjs` step, and the claim about the build is the dated `sha256` in that record, not
+# a file in the tree. It was tracked until 2026-12-09, when it joined the Game Boy's `*.gb` and the
+# SNES's `*.sfc` as an output; the blobs stay in history, so `git cat-file blob <rev>:gamegear/
+# scoundrel.gg` still yields the ROM of record of any older phase.
 *.gg
-!scoundrel.gg
-!diag/scoundrel-diag.gg
+# the diagnostic cartridge, a build too: `tools/gg.sh diag` prints the recipe (diag/diag.c +
+# gg_runtime.c + assets/art.c, the same manifest shape as the game)
 # the toolchain's log, written beside the ROM it links
 *.gg.build.log
 *.o

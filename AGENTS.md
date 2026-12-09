@@ -111,11 +111,12 @@ A gate that cannot fail is a comment with an exit code.
 
 ## Cartridges: the record is the claim
 
-- Two of the three cartridges are not in git: `gb/*.gb` and `snes/*.sfc` are gitignored, so **`git
-diff` on them proves nothing** - a "unchanged vs HEAD" claim about those files is vacuous. Verify by
-  `sha256sum` against the hash in the record. The Game Gear ROM of record, `gamegear/scoundrel.gg`,
-  is committed on purpose (with the diagnostic cart), so its hash claim is a diff in the commit that
-  moved it: a Game Gear fix that changes bytes changes that file in the same commit.
+- No cartridge is in git: `gb/*.gb`, `snes/*.sfc` and `gamegear/*.gg` (with the diagnostic cart) are
+  build outputs, built fresh from source. So **`git diff` on a cartridge proves nothing** - an
+  "unchanged vs HEAD" claim about those paths is vacuous. The claim is `sha256sum` against the hash in
+  the port's record, and the build is the manifest `./<port>/tools/*.sh rom` prints plus the port's
+  header step. An older phase's Game Gear ROM of record is still recoverable, because that cart was
+  tracked until 2026-12-09: `git cat-file blob <rev>:gamegear/scoundrel.gg`.
 - Handheld cartridges need the header step before they are comparable: `node gb/tools/patch_title.mjs`
   (no path argument; it patches `gb/scoundrel.gb` in place) and
   `node gamegear/tools/gg_header.mjs <rom>` (it writes the checksum and pads).

@@ -638,4 +638,38 @@ cartridge before and after.
       4 660 and `b` 222 re-read as recorded, while my reading of its `p`/`done` fields did not land, so
       that check is not re-claimed here.
 - [x] Open, unchanged by this phase: the Game Boy still has no probe **decoder** script (phase 16's
-      gap), and the shared 8-bit kernel — the string buffer that holds both formatters — is phase 5.
+
+## Phase 18 — the cartridge is an output: `scoundrel.gg` is untracked, and built from source
+
+- [x] The defect was the tracked binary. `gamegear/scoundrel.gg` was committed as "the ROM of
+      record", which made a file in the tree the artifact, and the hash a claim about that file
+      rather than about a build — and made this port's cartridge the odd one out, since `gb/*.gb`
+      and `snes/*.sfc` have always been outputs. `git rm --cached` took `scoundrel.gg` and
+      `gamegear/diag/scoundrel-diag.gg` out of the index, and the two `!` negations are gone from
+      `gamegear/.gitignore`: `git check-ignore -v` reports both paths against its `*.gg`, line 7.
+- [x] Untracking is lossless **because the tree's ROM was the committed ROM**, measured first:
+      `sha256sum gamegear/scoundrel.gg` and `git cat-file blob HEAD:gamegear/scoundrel.gg` hashed
+      to the same `1af2676e08ea9b13…`, 32 768 B, and `git diff HEAD` on the path was empty. The
+      file stays on disk, and a fresh clone builds it. The blobs stay in history: an older phase's
+      cart is one `git cat-file blob <rev>:<path>` away. The repo does not get smaller, and needs
+      not.
+- [x] The rebuild is a command, not an implication: `./gamegear/tools/gg.sh rom` prints the
+      manifest `tools/gg_rom.mjs` records — romdev's WASM SDCC 4.5.0, `gg_crt0.s` at codeLoc
+      `0x100`, the four source units — and then runs `tools/gg_header.mjs --check`, which fails a
+      ROM that has not had the step that makes the image a Game Gear cartridge. The diagnostic
+      cart's recipe is printed by `tools/gg.sh diag`: `diag/diag.c`, `gg_runtime.c` and
+      `assets/art.c`, the same manifest shape as the game.
+- [x] The documents that leaned on the tracked cart, changed in this commit: `AGENTS.md`'s
+      cartridge rule (no cartridge is in git, so a `git diff` claim about one is vacuous; the
+      claim is `sha256sum` against the record, and the build is the manifest plus the header
+      step), `README.md`'s "to play it" line (build it first), and `gamegear/.gitignore`'s own
+      comment, which named the ROM of record as the exception. `README.md`'s engine-sync line is
+      corrected here too: it claimed "8 files, byte for byte against the SNES port", the
+      pre-migration compare, where the ban measures 9 files, 817 lines, `848312bf…` today.
+- [x] Green on a tree that does not carry the cart: `make -C gamegear/test test` gives 153 580
+      rules, 3 221 UI, 878 scenarios and the ban above; `npm run check` gives typecheck, lint,
+      Prettier and 187 Vitest tests. Nothing reads a cartridge out of git: `tools/gg_rom.mjs` is
+      the record, and `tools/gg.sh rom` reads the ROM in the tree.
+- [x] Not rewritten: the dated claims in phases 15-17 that compared a built cart "byte-identical
+      to the committed carts" were measurements on their dates. This phase is the date on which
+      that sentence stopped describing the tree.
