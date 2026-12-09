@@ -1,6 +1,8 @@
-# Build outputs - except the ROM of record, which the gates measure and the docs quote by hash
+# Build outputs - except the ROM of record, which the gates measure and the docs quote by hash, and
+# the diagnostic cartridge, which is the thing you hand a player whose screen is garbled
 *.gg
 !scoundrel.gg
+!diag/scoundrel-diag.gg
 # the toolchain's log, written beside the ROM it links
 *.gg.build.log
 *.o

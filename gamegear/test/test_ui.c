@@ -128,6 +128,19 @@ static void test_title_shows_the_seed(void)
     CHECK(line_has(9u, "SEED"));
     CHECK(line_has(12u, "HEARTS"));
     CHECK(line_has(14u, "HURT"));
+    /* The **digits**, not only the label. The seed is the engine's `uint32_t` - a bit pattern the
+       shuffle is a function of - and this line is the only place a player ever reads it, so the
+       number has to be the number. Measured on the cartridge: the chain narrowed the seed to 16 bits
+       and printed it through the signed formatter, and a run dealt from a seed whose low 16 bits are
+       0x869D printed `SEED -31003`. A seed has no sign, and nobody can ask for -31003.
+
+       A check on the label alone is what let that through: it passed on `-31003`. */
+    screen_show(SCREEN_TITLE, &state, 60000u);
+    CHECK(line_has(9u, "SEED 60000"));
+    screen_show(SCREEN_TITLE, &state, 4294967295u);
+    CHECK(line_has(9u, "SEED 4294967295"));
+    screen_show(SCREEN_TITLE, &state, 12345u);
+    CHECK(line_has(9u, "SEED 12345"));
 }
 
 static void test_start_enters_the_room(void)
@@ -309,6 +322,12 @@ static void test_fighting_everything_ends_a_run(void)
     CHECK_EQ(SCREEN_GAME_OVER, screen_current());
     CHECK(line_has(4u, "SLAIN") || line_has(4u, "ESCAPED"));
     CHECK(line_has(16u, "PRESS START"));
+    /* The two numbers on this panel, and the difference between them: the **score** is a signed
+       quantity, so a run that ends in the red prints its `-` (measured on the cartridge: SCORE
+       -176); the **seed** is a bit pattern, so it prints no sign at all. Both are asserted because
+       one formatter served both, and the one that was wrong was the seed. */
+    CHECK(line_has(7u, "SCORE -"));
+    CHECK(!line_has(12u, "-"));
     CHECK_EQ(0u, screen_line_overflow());
 }
 

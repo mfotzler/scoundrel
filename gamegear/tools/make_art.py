@@ -148,14 +148,35 @@ def recolour(canvas, ink_to):
 
 
 def encode(canvas):
-    """8x8 colour grid -> 32 VDP bytes: 4 bytes a row, two pixels a byte, the low nibble the left
-    pixel - the pattern format the Game Gear's VDP reads, measured off the picture."""
+    """8x8 colour grid -> 32 VDP bytes: for row N, bytes 4N..4N+3 are **bitplanes 0..3 of that row**,
+    MSB = the leftmost pixel. The colour index is `(p3 << 3) | (p2 << 2) | (p1 << 1) | p0`, and that
+    index is the CRAM entry the pixel gets.
+
+    This is the layout the VDP's pattern fetch reads, and it is measured, not argued:
+    `tools/gg_tile_format.mjs` decodes a real screenshot into colour indexes through CRAM, cell by
+    cell, and scores each candidate layout by how many of the 20x18 cells it reproduces from the ROM
+    bytes - PLANAR scores 360 of 360 with the non-blank tiles identified, every other reading scores
+    the 151 blank tiles and **zero** identified tiles.
+
+    The first version of this function wrote the other reading - `lo | (hi << 4)`, two pixels a byte,
+    the low nibble the left one - on the strength of a docstring that called it "measured off the
+    picture". It was not measured: the picture it produced is in `build/title.png` of that build, and
+    it is a stripey mess, which is what a player reported. The layout that reading is right for is
+    the Master System's 2bpp **chunky** mode, not the handheld's 4bpp planar pattern fetch. A tile
+    encoded that way decodes to a legible `S` under `NIBBLE_LOW` and to two vertical hairlines under
+    the layout the hardware reads, and the decoder that "read" the screen as `SCOUNDREL` used the
+    layout the hardware reads - on both sides, which is why the cell match was 360/360 and the screen
+    was unreadable. `tools/check_art.py`'s `decode` is the gate that pins this now: it inverts
+    **PLANAR** and compares to the canvas, so an encoder that changes format fails the host gate."""
     out = []
     for y in range(8):
-        for pair in range(4):
-            lo = canvas[y][pair * 2] & 0x0F
-            hi = canvas[y][pair * 2 + 1] & 0x0F
-            out.append(lo | (hi << 4))
+        planes = [0, 0, 0, 0]
+        for x in range(8):
+            c = canvas[y][x] & 0x0F
+            for plane in range(4):
+                if c & (1 << plane):
+                    planes[plane] |= 0x80 >> x
+        out.extend(planes)
     return out
 
 

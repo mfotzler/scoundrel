@@ -79,12 +79,22 @@ def tiles_from_header(path):
 
 
 def decode(tile):
-    """32 bytes -> an 8x8 colour grid: 4 bytes a row, two pixels a byte, low nibble = left pixel."""
+    """32 bytes -> an 8x8 colour grid: row N is bytes 4N..4N+3, the row's **four bitplanes**, MSB =
+    the leftmost pixel. That is the layout the VDP's pattern fetch reads - `tools/gg_tile_format.mjs`
+    measures it off a screenshot, 360 of 360 cells reproduced, every other candidate layout scoring
+    the blank tiles only - so this function is the hardware's decoder and the round trip it has to
+    reproduce is canvas -> bytes -> pixels under **that** layout.
+
+    It used to be `NIBBLE_LOW`, two pixels a byte: the same reading `encode` shipped, which made the
+    round trip pass on any bytes and proved nothing. Under that reading the shipped art decoded to
+    legible glyphs, the emulator drew hairlines, and the gate was green: a check whose two halves
+    share a wrong assumption is a tautology, and the picture is the third party it has to answer to."""
     grid = []
     for y in range(8):
-        row = tile[4 * y:4 * y + 4]
+        p = tile[4 * y:4 * y + 4]
         grid.append([
-            (row[x // 2] & 0x0F) if x % 2 == 0 else ((row[x // 2] >> 4) & 0x0F)
+            ((p[0] >> (7 - x)) & 1) | (((p[1] >> (7 - x)) & 1) << 1)
+            | (((p[2] >> (7 - x)) & 1) << 2) | (((p[3] >> (7 - x)) & 1) << 3)
             for x in range(8)
         ])
     return grid

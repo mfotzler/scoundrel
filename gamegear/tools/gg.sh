@@ -94,8 +94,30 @@ shot)
     ;;
 format)
     # Five byte layouts claim a Game Gear tile; one is what the VDP reads. The tool scores all five
-    # against a real picture, so the answer is the picture's, not a comment's.
+    # against a real picture, so the answer is the picture's, not a comment's - and read the caveat
+    # in the tool's header: the score compares the picture to art.c decoded under the layout being
+    # scored, which the VDP decodes the same way, so a full score is guaranteed for any bytes and
+    # says nothing about the art's format. That is what `art` is for: it answers the bytes to the
+    # canvas the generator drew, under the layout the hardware reads.
     node "$GG/tools/gg_tile_format.mjs" "${@:2}"
+    ;;
+diag)
+    # The diagnostic cartridge: 24 generated tiles, no game code, the same VDP setup. A 16-tile
+    # palette bar (16 colours on a core reading 4bpp planar, stripes on one reading nibbles), a
+    # strip of tiles that disambiguate the layouts, and $BF, $7E, the frame and START counts as
+    # glyphs. Hand it to a player whose screen is garbled: if this cart is readable and
+    # scoundrel.gg is not, the difference is not the VDP setup. Built by romdev from three units -
+    # `diag/diag.c`, `gg_runtime.c`, `assets/art.c` - with the same manifest shape as the game:
+    #   build({output:'rom', platform:'gg', language:'c',
+    #          sourcesPaths: {'diag.c': 'gamegear/diag/diag.c',
+    #                         'gg_runtime.c': 'gamegear/gg_runtime.c',
+    #                         'assets/art.c': 'gamegear/assets/art.c'},
+    #          includePaths: {gg_hardware.h, gg_runtime.h, assets/art.h,
+    #                         src/ui/gg/gg_shim.h, src/ui/gg/gg_layout.h},   # both spellings
+    #          crt0Path: 'gamegear/gg_crt0.s', codeLoc: 0x100,
+    #          outputPath: 'gamegear/diag/scoundrel-diag.gg'})
+    echo 'diag/diag.c - build it with romdev (the recipe is in this case); see' \
+        'gamegear/README.md "The diagnostic cartridge"'
     ;;
 probe)
     # A probe page dump (memory({op:'read', region:'system_ram', offset:0x1100, length:512})),

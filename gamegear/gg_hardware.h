@@ -125,7 +125,7 @@ __sfr __at 0x06 PORT_GG_PSG;      /* Game Gear only: PSG L/R routing, write-only
 #define VDP_TILE_BANK 0x0000u    /* the pattern table R4 = R6 = 0x00 selects for both planes */
 #define VDP_TILE_BYTES 0x2000u   /* 8 KB: 256 tiles of 32 bytes */
 #define TILES_IN_BANK 256u
-#define TILE_BYTES 32u           /* 8 rows of 4 bytes: **2 pixels a byte, low nibble = left pixel** */
+#define TILE_BYTES 32u           /* 8 rows of 4 bytes: **byte 4N+p is bitplane p of row N, MSB = the leftmost pixel**; the index is `(p3<<3)|(p2<<2)|(p1<<1)|p0` */
 #define VDP_NAME_TABLE 0x3800u   /* the 32x28 tile map, two bytes a cell */
 #define NAME_TABLE_BYTES 1792u   /* 32 * 28 * 2 */
 

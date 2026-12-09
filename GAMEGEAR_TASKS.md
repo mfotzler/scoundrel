@@ -162,7 +162,7 @@ the compiler and the emulator are asked about. This phase exists to make the nex
 | toolchain                                                  | sdcc (Z80 family C compiler, **4.5.0**), sdasz80, sdld — romdev's WASM, nothing installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | core                                                       | **genesis_plus_gx** (gpgx), `mediaKind: cartridge`, framebuffer **160×144**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | scaffold ROM                                               | 32 768 bytes, md5 `a22d69c7523e01e762486194b3734b96`, `TMR SEGA` at `$7FF0`, `$7FFA/$7FFB = E9 4B`, `$7FFC/$7FFD = 00 7C` — read at the time as "a checksum at `$7FFA`, a region byte at `$7FFC/$7FFD`"; the 8-bit layout (Phase 5's header record) puts the checksum little-endian at `$7FFA/$7FFB` — `0x4BE9` — the product code at `$7FFC..$7FFE` and the region byte at `$7FFF`, which this row never recorded                                                                                                                                                                                                 |
-| this port's ROM                                            | 32 768 bytes; linked sha256 `fa637c22902e724b…` (two builds, two paths, identical), after the header step `88fc5169fb0d5f24…` (and the gate's own header step reproduces that sha, byte for byte)                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| this port's ROM                                            | 32 768 bytes; linked sha256 `e160f911ab1d5148…` (two builds, two paths, identical), after the header step `1af2676e08ea9b13…` (and the gate's own header step reproduces that sha, byte for byte)                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | runs                                                       | `verified: true` after 120 frames, 10 distinct colours, `#ffffff` over 79 % of the window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | VDP bases, as the core reports them with `R4 = R6 = 0x00`  | BG tile data **`$0000`**, sprite tile data **`$0000`** (one 256-tile pattern table), name table **`$3800`**, SAT **`$3F00`** (Y, stride 1) and **`$3F80`** ((X, tile), stride 2), sprite size 8×8                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | window                                                     | 160×144 at hardware `(48,24)`; name-table col 6, row 3; **20 cols × 18 rows**, the GB grid                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -187,7 +187,7 @@ the compiler and the emulator are asked about. This phase exists to make the nex
 - [x] `test/fixtures.c` reads `../snes/fixtures/cases.txt` — the same 878 shared checks
 - [x] `tools/mutate.mjs` applies `snes/tools/mutants.tsv` to a **copy** of this tree, builds with
       the host compiler (the gate is host C), and runs `make gate`
-- [x] Test: rules **153 580** checks, fixtures **878**, sync **8 files byte for byte**, UI **3 216**,
+- [x] Test: rules **153 580** checks, fixtures **878**, sync **8 files byte for byte**, UI **3 221**,
       mutation **159 mutants, 159 killed**, tree proven untouched after the run
 
 ## Phase 2 — art: 4bpp, 16 colours, and a gate that reads the ROM
@@ -219,7 +219,7 @@ the compiler and the emulator are asked about. This phase exists to make the nex
       back as all four cells, the cursor's four sprites, no line asking for more than 20 columns,
       map bytes bounded by the row stream, an idle frame writing nothing, sprite tiles in the bank
       the SAT reads
-- [x] Test: **screens and UI green on the mock** — **3 216 checks** — with the face's rank, letter and
+- [x] Test: **screens and UI green on the mock** — **3 221 checks** — with the face's rank, letter and
       centre asserted tile by tile, and the two frame facts the cartridge measured written as
       predicates: an idle frame uploads **no** sprite bytes, and the row stream finishes
 
@@ -248,9 +248,9 @@ the compiler and the emulator are asked about. This phase exists to make the nex
       `rominfo.checksum` = `0x5858`), product code `00 00 00` and version 0 at `$7FFC..$7FFE`, and
       leaves the build's `$7FFF = 0x7c` (country 7 GG International, range C = the 32 KiB range
       `$0000..$7FF0`) alone — it is the byte that selects the console. The sums are printed, not
-      stored: `$0000..$7FF0` `0xb1ac`, whole image `0xb407`, slots `0xfa99`, banks `0xfe33` / `0xb5d4`,
+      stored: `$0000..$7FF0` `0x2508`, whole image `0x2763`, slots `0x90e9`, banks `0x85a3` / `0xa1c0`,
       and `--sum` stores the range sum for a cart that wants a sum more than a marker. `--check` fails
-      the link's own bytes: it leaves `0x58 0xb1`, so the field reads `0xb158`, none of the sums.
+      the link's own bytes: it leaves `0xb4 0x24`, so the field reads `0x24b4`, none of the sums.
       **The first version of this step wrote the Mega Drive's layout** — the checksum big-endian at
       `$7FFB/$7FFC`, the `88` split across `$7FFA` and `$7FFD` — and no gate noticed, because the core
       chooses the system from the **file extension** and checks no header checksum for a Game Gear
@@ -262,8 +262,8 @@ the compiler and the emulator are asked about. This phase exists to make the nex
       staged SAT (0 of 192 bytes)
 - [x] A screenshot, decoded cell by cell against `assets/art.c`: the title, the HUD, the faces, the
       legend — 20 columns of text read back as text
-- [x] Test: **every check on the ROM is measured, not asserted from source** — **18 checks** in
-      `gg_rom.mjs`, each with the numbers it measured off `88fc5169…`, and the decoded screens spell
+- [x] Test: **every check on the ROM is measured, not asserted from source** — **21 checks** in
+      `gg_rom.mjs`, each with the numbers it measured off `1af2676e…`, and the decoded screens spell
       the words they are supposed to: the title `SCOUNDREL / A CARD CRAWL / SEED 12345 / PRESS START`,
       the room `HEALTH 20/20 DECK 40` and the faces, the end panel `SCORE -172 / MONSTERS LEFT 172 /
 SEED 3380 / THE AS HITS YOU FOR 10`
@@ -361,8 +361,8 @@ and the same gate can prove it.
 ## Phase 11 — gates closed, docs as the measured truth
 
 - [x] The five gates, run in one pass, with their numbers written into the docs: rules **153 580**,
-      fixtures **878**, sync **8 files**, UI **3 216**, mutation **159 mutants / 159 killed**, and the
-      ROM's **18** emulator checks
+      fixtures **878**, sync **8 files**, UI **3 221**, mutation **159 mutants / 159 killed**, and the
+      ROM's **21** emulator checks
 - [x] The emulator gate's checks, each with the value it measured, in `tools/gg_rom.mjs`
 - [x] `README.md` and this file state the state of the port as the gates measured it, with the same
       numbers, and the omissions listed
@@ -389,9 +389,9 @@ and the same gate can prove it.
       `$7FFA`/`$7FFD`, and the product code left reading `B7 58`, digits that are not BCD. The fields
       are the 8-bit layout's now: `$7FFA/$7FFB` little-endian carrying the `58 58` marker,
       `$7FFC..$7FFE` the product code, `$7FFF` untouched as the byte that selects the console
-- [x] Test: the **18** emulator checks re-run on the new bytes with nothing new failing, the gate's own
-      header step reproducing the cart byte for byte (`88fc5169…`), and the title screen from the new
-      cart the same file as before (`0ef6bb03…`, decoding `SCOUNDREL / A CARD CRAWL / SEED 12345 /
+- [x] Test: the **21** emulator checks re-run on the new bytes with nothing new failing, the gate's own
+      header step reproducing the cart byte for byte (`1af2676e…`), and the title screen from the new
+      cart the same file as before (`11ece20e…`, decoding `SCOUNDREL / A CARD CRAWL / SEED 12345 /
 PRESS START`) — the step is inert, which is its contract
 - [x] `gamegear/README.md`: a section on the file-name rule — the source lines, the three modes side by
       side, why no dual-mode cart can exist (in Mega Drive mode the Z80's map does not reach the VDP's
@@ -400,3 +400,83 @@ PRESS START`) — the step is inert, which is its contract
       **Game Gear Extended Screen: off** — the core's `viewport.y = (144 - 192) / 2` is the crop this
       layout's `VIS_ROW0` 3 was measured from
 - [x] The gate's own count, stated as the manifest reports it: **18** checks. The docs claimed 19
+
+## Phase 14 — the picture, looked at: the art was in a format the VDP does not read
+
+- [x] The report, twice, from the same core every gate runs on: _"I can see the idea of the graphics,
+      but they're all garbled up and the text is garbled too"_ — then, after a header fix that changed
+      nothing — _"yes all graphics and text are still garbled. I can see that my button presses are
+      doing things, but nothing is readable."_ Presses landing says the Z80's VDP writes are arriving,
+      so the cart was drawing and the picture was not the game
+- [x] Ruled out, by measuring rather than arguing: the four modes forced on this port's own
+      genesis_plus_gx. `auto` and pinned `game gear` — 160×144, `verify: true`, the game; pinned
+      `master system` — 256×192, **one colour `#000000`**, black, not garbled; pinned
+      `mega drive / genesis` — 256×192, 97 % black, 1 452 pixels differing; `gg_extra` on — the game,
+      extended into the border. None of them is the reported picture, so Phase 13's file-name
+      checklist is true and was not the explanation
+- [x] **The cause**: the art was encoded as **nibbles** — 4 bytes a row, 2 pixels a byte, low nibble
+      left, the Master System's 2bpp **chunky** shape — while the pattern fetch reads **four bitplanes
+      a row**, MSB left (`tile[row*4 + plane]`). The VDP read the bytes as planes: every glyph became
+      two vertical hairlines with colour fragments between them, the tile indices — the layout —
+      exactly right. `build/title.png` of the old cart is the picture; the title screen of
+      `1af2676e…` is `SCOUNDREL / A CARD CRAWL / SEED 12345 / … / PRESS START`
+- [x] **The gates that agreed with themselves**, which is the phase's real finding:
+      `tools/gg_tile_format.mjs` scored **PLANAR 360 of 360 cells, 24 non-blank tiles** for the garbled
+      build — it decodes the art bytes under the layout being scored, and the VDP decodes the same
+      bytes under the layout the VDP reads, so a full score is **guaranteed for any bytes** and measures
+      the hardware's layout and the map's indices, not the art. `tools/check_art.py` decoded the bytes
+      with the nibble reading and compared them to the canvas, so the round trip closed on the encoder's
+      own assumption: encoder, decoder and gate were one assumption. `gg_hardware.h`'s `TILE_BYTES`
+      comment stated the disproved format ("2 pixels a byte, low nibble = left pixel") while `assets/art.h`
+      stated the real one — two documents, both quoted, one of them a lie about the bytes
+- [x] Fixed: `make_art.py:encode` writes bitplanes a row; `check_art.py:decode` **inverts PLANAR** and
+      compares to the canvas (the third party: not the bytes), and to `gb/tools/make_art.py` shape for
+      shape; `gg_hardware.h` states the format the hardware reads; `gg_tile_format.mjs` carries a
+      paragraph on what its score does **not** prove, in the file that learned it
+- [x] Test: the fixed art gate **fails 31 checks against the old bytes** — the bytes-equal-the-generator
+      check, "all 96 glyphs decode to the shape gb/tools/make_art.py draws", the four suit silhouettes,
+      the four 16×16 faces, the suit letters, the 12 frame pieces, the wall, the slot, the ring — and
+      passes on the new ones (144 inked tiles, 112 free, 64 palette bytes)
+- [x] Test: the ROM re-measured, `1af2676e08ea9b13…` (link `e160f911…` twice, and the gate's own header
+      step reproduces the cart byte for byte): **21 checks**, 360/360 cells with 24 non-blank tiles,
+      CRAM 64/64 with 17 colours, map 0 of 576 cells, SAT 0 of 192, `flush_outside` 0 at the title, in
+      the room, over 400 idle frames and through a run to death, `vblank_waits` = `frames`
+      (107 / 148 / 145→545), boot ≈28 emulated frames (0 / 2 / 12 / 102 at 20 / 30 / 40 / 130),
+      sums 4 555 + 409 = 4 964 and 4 491 + 473 = 4 964, a scripted seven-press run to `status` 2,
+      timing **0.250 ms** mean, flash `checkOk: true`
+- [x] Test: **the screenshots are looked at**, and the manifest's screen check says so in its `how`:
+      the title, the room (`9D 6D 5S KS`, the green clubs, the yellow cursor box) and the end panel
+      (`YOU WERE SLAIN / SCORE -161 / … / THE 7C HITS YOU FOR 4`) — a decode is a string match on the
+      picture and was true of a screen no human could read
+- [x] Flash, stated with its number: the run's **motion is 0.00030** and the tool's default `minMotion`
+      is 0.0005, so with the default bound **the run fails the check's own "the frames hardly change"
+      guard** — recorded, not hidden: the guard is calibrated on the picture's churn, and a legible
+      card room churns less than the garbled build did (that one measured 0.00071: hairlines and colour
+      fragments move more pixels than a glyph). The bound is set to 0.0002 for this check, the play is
+      proven by the 35 delivered presses and the state they leave (deck 40 → 34, `status` 2), and the
+      control fails as it must (8 flashes a second, flicker 0.216 at 8.0 Hz)
+- [x] Found while reading the end panel: the **seed printed signed**. The chain narrowed the engine's
+      `uint32_t` to `uint16_t` three times (`play.c`'s `seed_shown`, `screen_show`'s parameter,
+      `shown_seed`) and printed it through the signed formatter — measured `SEED -31003` for a seed whose
+      low 16 bits are `0x869D`. A seed has no sign, and the suite's check was `line_has(9u, "SEED")`:
+      the label, which a minus sign satisfies. The chain is `uint32_t`, `sb_uint` prints it, the panel
+      prints `SEED 2197328771` beside `SCORE -161`, and **5 new UI checks** pin the digits
+      (`SEED 60000`, `SEED 4294967295`, `SEED 12345`, no `-` on the seed row, `-` on the score row):
+      UI **3 216 → 3 221**. **The same defect is on the Game Boy port** — `gb/src/ui/gb/screen.c` has the
+      identical `(int16_t)shown_seed` in both seed lines, with the same label-only suite check. Not
+      fixed here: this branch is the Game Gear port, and the GB port's gates, ROM hash and docs are its
+      own commit. Recorded so it is not lost
+- [x] `diag/diag.c`: a second cartridge for a player whose screen is garbled — the same `display_init()`,
+      the same `$0000` bank, the same planar format, the same 2-row budget, no game code. A 16-tile
+      bar (16 colours on a core reading planes, stripes on one reading nibbles), a strip of tiles that
+      disambiguate the layouts, and `$BF` / `$7E` / frames / START printed as glyphs. Its VRAM
+      round trip is printed as two bytes, not a verdict, because genesis_plus_gx answers `0x00` for a
+      VDP data-port **read** on a Game Gear image — measured in the mode where the picture is perfect.
+      Measured: `BF` `0x9F` with bit 7 `SEEN`, `$7E` 89, 16 pens in 16 colours, `verify: true`,
+      15 distinct colours, sha `4db6c8b5…`. **The decoder caught this cart's own layout defect**: its
+      cells went to name-table column `col`, not `col + VIS_COL0`, so it drew `HW DIAGNOSTIC` six
+      columns into the left border and two of the 16 pens fell off — the fix is the offset, the proof
+      is the decode printing `...HW.DIAGNOSTIC....` across the window's 20 columns
+- [x] Gates on the fixed tree: rules **153 580**, fixtures **878**, sync **8 files byte for byte**,
+      UI **3 221**, mutation **159/159**, the art gate, `npm run check`, and the ROM's **21** emulator
+      checks (the count moves when a check is added: 19 claimed, 18 measured, 21 now)

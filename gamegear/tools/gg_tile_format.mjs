@@ -16,6 +16,18 @@
    identified; every other reading 151 of 360 cells and **zero** non-blank tiles - the blank-tile
    count, which is the floor, not a result.
 
+   **What the score does not prove**, learned the hard way: the score compares the screenshot against
+   `art.c` decoded under the layout being scored, and the VDP decodes those same bytes under the
+   layout the VDP reads. So 360/360 identifies the hardware's layout and the map's tile indices - and
+   it is **guaranteed for any tile bytes whatsoever**, including bytes that draw hairlines. This tool
+   reported "PLANAR, 360 of 360, 24 non-blank tiles" for a build whose art was encoded as nibbles:
+   the cell match held, the screen was unreadable, and a player reported exactly that. The check that
+   pins the art's format is `tools/check_art.py`, whose `decode` inverts PLANAR and compares the
+   pixels to the canvas the generator drew: the canvas is the third party, the layout is the
+   hardware's, and a generator that changes format fails there. A picture check that decodes its
+   reference with the same function as the device under test measures nothing - the whole lesson, in
+   the file that taught it.
+
    A cell covered by a sprite is the one thing that spoils it: the sprite wins those pixels, so its
    cell is the sprite's tile, not the map's. Run this on a screen with no cursor over the window - the
    title screen, with every slot parked at Y $E0 - and expect every cell to match.
