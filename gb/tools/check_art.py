@@ -47,6 +47,18 @@ def tiles_from_header(path):
     return [nums[i * 16:i * 16 + 16] for i in range(256)], nums
 
 
+def decode_block(tiles):
+    """Four tiles (tl, tr, bl, br) -> the 16x16 colour grid they draw together."""
+    grid = [[0] * 16 for _ in range(16)]
+    for q, tile in enumerate(tiles):
+        qx, qy = q % 2, q // 2
+        part = decode(tile)
+        for y in range(8):
+            for x in range(8):
+                grid[qy * 8 + y][qx * 8 + x] = part[y][x]
+    return grid
+
+
 def decode(tile):
     """16 bytes -> 8x8 colour grid, the inverse of the 2bpp layout."""
     grid = []
@@ -103,6 +115,52 @@ def main():
              for g in suits]
     check(len(set(inked)) == 4, 'the four suits are four distinct silhouettes - DMG has no colour')
     check(all(len(s) > 12 for s in inked), 'each suit fills its cell: %s' % [len(s) for s in inked])
+
+    # The card's centre icon, 16x16, is the same silhouette at 2x - proved by decoding the
+    # four tiles back into one grid and comparing the ink with the small tile's, doubled. A
+    # "bigger icon" that is a different shape is a new silhouette to learn, and on a DMG
+    # screen the shape is the only thing that tells a club from a spade.
+    bigs = {}
+    for name, small_index, base in (('spade', make_art.SPADE, make_art.BIG_SPAD),
+                                    ('heart', make_art.HEART, make_art.BIG_HEAR),
+                                    ('diamond', make_art.DIAMOND, make_art.BIG_DIAM),
+                                    ('club', make_art.CLUB, make_art.BIG_CLUB)):
+        block = decode_block(got[base:base + make_art.BIG_SPAN])
+        bigs[name] = frozenset((x, y) for y in range(16) for x in range(16)
+                               if block[y][x] == make_art.INK)
+        doubled = frozenset((2 * x + dx, 2 * y + dy)
+                            for (x, y) in inked[[make_art.SPADE, make_art.HEART,
+                                                 make_art.DIAMOND, make_art.CLUB].index(small_index)]
+                            for dx in (0, 1) for dy in (0, 1))
+        check(bigs[name] == doubled,
+              'the 16x16 %s is the 8x8 %s at 2x, tile for tile (%d ink cells)'
+              % (name, name, len(bigs[name])))
+    check(len(set(bigs.values())) == 4, 'the four 16x16 suits are four distinct silhouettes')
+    check(all(len(s) >= 4 * 12 for s in bigs.values()),
+          'each 16x16 suit fills its 2x2 block: %s' % sorted(len(s) for s in bigs.values()))
+    for name, canvas, base in (('weapon', make_art.weapon_tile(), make_art.BIG_WEAPON),
+                              ('potion', make_art.potion_tile(), make_art.BIG_POTION)):
+        block = decode_block(got[base:base + make_art.BIG_SPAN])
+        doubled = frozenset((2 * x + dx, 2 * y + dy)
+                            for y in range(8) for x in range(8) if canvas[y][x] == make_art.INK
+                            for dx in (0, 1) for dy in (0, 1))
+        check(frozenset((x, y) for y in range(16) for x in range(16)
+                        if block[y][x] == make_art.INK) == doubled,
+              'the 16x16 %s is the 8x8 %s at 2x, tile for tile' % (name, name))
+    check(make_art.BIG_POTION + make_art.BIG_SPAN - 1 < make_art.GLYPH_BASE,
+          'the 16x16 icons sit below the glyph block, so they cost no glyph (last index %d)'
+          % (make_art.BIG_POTION + 3))
+    check(decode(got[make_art.BIG_CLUB + 3]) == make_art.build_canvases()[make_art.BIG_CLUB + 3],
+          'a 16x16 icon tile decodes from its bytes back to the pattern drawn')
+
+    # The card frame's top and bottom middle: a face whose middle rows are open reads as
+    # four brackets with a rank floating in the dungeon.
+    top = decode(got[make_art.FRAME_MT])
+    bottom = decode(got[make_art.FRAME_MB])
+    check(all(v == make_art.FRAME for v in top[1]) and all(v == make_art.PAPER for v in top[3]),
+          'the frame\'s top middle is a 2 px edge over paper')
+    check(all(v == make_art.FRAME for v in bottom[6]) and all(v == make_art.PAPER for v in bottom[2]),
+          'and the bottom middle closes the face')
 
     # every character the screens draw needs a real glyph, not the fallback box
     drawn = set()

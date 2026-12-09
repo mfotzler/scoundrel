@@ -41,6 +41,14 @@ WEAPON, POTION = 16, 17
 SLOT = 18                       # an empty weapon slot: a dashed box
 MARK = 19                       # an engaged card: an ink ring, so a card the
                                 # player has hit reads as hit
+# The card's centre icon, as 16x16: four tiles, in this order - top-left, top-right,
+# bottom-left, bottom-right. A card's whole identity is its rank and its kind, and the
+# kind is the centre: a suit, a weapon, a potion. At 8x8 it is one blob in a 40x40 card
+# and a player cannot tell a club from a spade, so each is the same silhouette at 2x.
+BIG_SPAN = 4                    # tiles per big icon, in the order above
+BIG_SPAD, BIG_HEAR, BIG_DIAM, BIG_CLUB = 20, 24, 28, 32
+BIG_WEAPON, BIG_POTION = 36, 40
+FRAME_MT, FRAME_MB = 44, 45     # the card frame's top and bottom middle edge
 GLYPH_BASE = 96                 # ASCII 32..127 -> 96..191
 
 # The 5x7 cell. Seven rows of five, drawn into an 8x8 tile at columns 1..5 and
@@ -202,6 +210,51 @@ def suit_tile(shape):
     return c
 
 
+def scale2(grid):
+    """An 8x8 truth grid as a 16x16 icon: the four tiles (tl, tr, bl, br).
+
+    Every pixel becomes a 2x2 block, so the shape is the same shape, only twice
+    the size, and the gate proves that by decoding the four tiles back and
+    comparing the ink with the small tile's, scaled. The suit silhouettes use
+    columns 0..6 of their cell, so the scaled icon is 14 wide by 16 tall and
+    fills its 2x2 block edge to edge."""
+    out = []
+    for qy in (0, 1):
+        for qx in (0, 1):
+            c = blank()
+            for y in range(8):
+                for x in range(8):
+                    if grid[y][x]:
+                        for dy in (0, 1):
+                            for dx in (0, 1):
+                                px(c, 2 * x - 8 * qx + dx, 2 * y - 8 * qy + dy, INK)
+            out.append(c)
+    return tuple(out)
+
+
+def shape_grid(shape):
+    """A SUIT_ART pattern ('#' is ink) as a truth grid."""
+    return [[1 if bit == '#' else 0 for bit in row] for row in shape]
+
+
+def canvas_grid(canvas):
+    """A drawn canvas as a truth grid: its ink cells are the shape."""
+    return [[1 if v == INK else 0 for v in row] for row in canvas]
+
+
+def frame_side_tile(side):
+    """The middle of the card frame's top or bottom edge: the border, 2 px thick, and
+    paper below it. The corner tiles carry their own edge, so a face without these two
+    has its rank row and its bottom row open in the middle - four brackets, which is
+    what a card looked like: the eye read the rank floating in the dungeon."""
+    c = fill(blank(), PAPER)
+    if side == 'top':
+        rect(c, 0, 0, 7, 1, FRAME)
+    else:
+        rect(c, 0, 6, 7, 7, FRAME)
+    return c
+
+
 def frame_tile(corner, side):
     """The card face: paper white inside a 2 px dark-grey border, corners cut.
 
@@ -330,6 +383,15 @@ def build_canvases():
     put(POTION, potion_tile())
     put(SLOT, slot_tile())
     put(MARK, mark_tile())
+    for base, shape in ((BIG_SPAD, 'spade'), (BIG_HEAR, 'heart'),
+                        (BIG_DIAM, 'diamond'), (BIG_CLUB, 'club')):
+        for i, tile in enumerate(scale2(shape_grid(SUIT_ART[shape]))):
+            put(base + i, tile)
+    for base, canvas in ((BIG_WEAPON, weapon_tile()), (BIG_POTION, potion_tile())):
+        for i, tile in enumerate(scale2(canvas_grid(canvas))):
+            put(base + i, tile)
+    put(FRAME_MT, frame_side_tile('top'))
+    put(FRAME_MB, frame_side_tile('bottom'))
     for code in range(32, 128):
         put(GLYPH_BASE + code - 32, glyph_tile(chr(code)))
     return canvases
@@ -381,6 +443,23 @@ def emit(tiles):
     add('#define TILE_POTION      17')
     add('#define TILE_SLOT        18')
     add('#define TILE_MARK        19')
+    add('')
+    add('/* A card\'s centre icon, 16x16: the four tiles at BASE, BASE+1, BASE+2, BASE+3, in')
+    add(' * the order top-left, top-right, bottom-left, bottom-right. The centre is where a')
+    add(' * card\'s kind is read - a suit, a weapon, a potion - and at 8x8 it is one blob in a')
+    add(' * 40x40 face, so each is the same silhouette at 2x. The small suit stays where a')
+    add(' * playing card puts it, beside the rank. These are BG-only and sit below the glyph')
+    add(' * block, so they cost no glyph slot; the cursor is still the only tile a sprite draws. */')
+    for name, base, span in (('TILE_BIG_SPADE', BIG_SPAD, BIG_SPAN),
+                             ('TILE_BIG_HEART', BIG_HEAR, BIG_SPAN),
+                             ('TILE_BIG_DIAMOND', BIG_DIAM, BIG_SPAN),
+                             ('TILE_BIG_CLUB', BIG_CLUB, BIG_SPAN),
+                             ('TILE_BIG_WEAPON', BIG_WEAPON, BIG_SPAN),
+                             ('TILE_BIG_POTION', BIG_POTION, BIG_SPAN)):
+        add('#define %-17s%2d   /* tiles %d..%d: tl, tr, bl, br */'
+            % (name, base, base, base + span - 1))
+    add('#define TILE_FRAME_MT    %2d   /* the frame\'s top middle edge */' % FRAME_MT)
+    add('#define TILE_FRAME_MB    %2d   /* and its bottom: corners alone are brackets */' % FRAME_MB)
     add('#define GLYPH_BASE       96   /* ASCII 32..127 -> 96..191; 256 entries in all */')
     add('')
     add('/* The DMG palettes: four greys, chosen so paper is white and ink is black. BGP indexes')
