@@ -15,13 +15,15 @@ is a measurement off the running cartridge.
 ### Language: C
 
 SDCC's z80 port and `sdasz80`/`sdld` are what romdev bundles for `gg` (sdcc **4.5.0**), and the forked
-scaffold is C. The engine, the SNES port's, and the Game Boy port's are all C, and byte-identity of
-`gamegear/src/game` with `snes/src/game` is a test — that decides it.
+scaffold is C. The engine, the SNES port's, and the Game Boy port's are all C, and the three ports
+compile **one** engine, `common/src/game` — that decides it.
 
-### The engine is copied, byte for byte
+### The engine is shared, byte for one
 
-`gamegear/src/game` is a copy of `snes/src/game` and is **not edited here**. A test compares every
-file's bytes and prints each hash. The GG has no 65816 `long` and no 24-bit pointer, and it needs
+`common/src/game` is the engine of all three cartridges and is **not edited here**: a rules fix is a
+fix to that directory and to nothing else, and it lands on three cartridges at once. The gate is
+`common/tools/engine_sync.py` — no port tree owns an engine file, and every port's build names the
+shared tree. It replaced two copy-comparison scripts, which could only ever print `identical`. The GG has no 65816 `long` and no 24-bit pointer, and it needs
 none: SDCC's z80 port gives 16-bit `int` and 16-bit pointers, so the engine needs no port-specific
 type work, and the state's packed layout is asserted by the cartridge's own probe, as on the GB.
 
@@ -480,3 +482,51 @@ PRESS START`) — the step is inert, which is its contract
 - [x] Gates on the fixed tree: rules **153 580**, fixtures **878**, sync **8 files byte for byte**,
       UI **3 221**, mutation **159/159**, the art gate, `npm run check`, and the ROM's **21** emulator
       checks (the count moves when a check is added: 19 claimed, 18 measured, 21 now)
+
+## Phase 15 — one engine for three cartridges: a rules fix is one fix
+
+The Game Gear's engine was a copy, and so was the Game Boy's, and the copies were kept honest by a test
+that compared bytes. The question the research folder asked (`research/common-library/`) was how much
+of that duplication can go; the answer, measured, was 5 272 lines in 11 files, and the phase that
+moves it costs one commit's risk. This is that phase, and the Game Gear is one of the three carts it
+is measured on.
+
+- [x] `common/src/game` — 8 files, 552 lines, sha256 `8e284c72dc8498b4…` — **the** engine, compiled by
+      65816 (PVSnesLib's 816-tcc), sm83 (SDCC) and z80 (SDCC). The three copies are deleted; 22 files
+      and 5 272 redundant lines leave the tree, 5 472 lines in all with the two superseded
+      copy-comparison scripts (61 and 65 lines).
+- [x] `common/test` — `test_rules.c` (1 340), `fixtures.c` (671), `test.h` (73): one rules suite and
+      one shared-scenario runner, compiled by all three ports. The suite includes the engine as
+      `"../src/game/cards.h"`, which resolves against the _suite's_ directory, so the same file builds
+      for every port; the ports add `-I../../common` for their UI's `"src/game/game.h"`.
+- [x] **The cartridge hashes did not move, and that is the phase's whole acceptance test.** Game Gear
+      `1af2676e…` `cmp`-identical, 32 768 bytes, built from the shared tree by the same manifest;
+      Game Boy `28a695bb…` `cmp`-identical; SNES `ae5cb00a4f0d8f54…`, 262 144 bytes, from a **clean**
+      container build. A source's location cannot move a byte, because the toolchain is deterministic
+      and no ROM source embeds a path.
+- [x] The gates, all three ports, on the shared tree: rules **153 580** × 3, fixtures **878** × 3, UI
+      **3 221** GG / **624** GB / **65 112** SNES, and the mutation gate **159 mutants, 159 killed, 0
+      survived** in each port — each gate mutating one engine file. The SNES suite ran in its own
+      container, which is the toolchain the port ships with.
+- [x] `common/tools/engine_sync.py`, the ban, in every port's `make test`: no port tree owns an engine
+      or suite file, and every port's build file must name the shared tree. Two things it caught, both
+      real: `snes/src/game/rng.h` **reappeared** mid-session (the tree is under Syncthing, which has
+      restored deleted files before) — the old comparison gate would have printed `identical` and
+      called that a pass; and the SNES container has **no node**, so the gate is Python, because a gate
+      that cannot run in the port's test command is a gate that does not run (`Error 127` said so).
+- [x] The SNES build's two real discoveries, both written in `snes/Makefile` and in
+      `research/common-library/02-constraints.md` §2.5: PVSnesLib globs `$(SRC)` by string
+      concatenation, so a list yields the bare word `src`, which matches the directory and silently
+      drops the port's own sources from the build (the word reached the generated `linkfile`); and
+      `%.sfc: $(OFILES)` is expanded at the include, so sources added afterwards sit in the `linkfile`
+      and never get built — `LOAD_FILE_DATA: Could not open file "../common/src/game/cards.obj"`, with
+      the port's stale objects linked. The container mount is now the repo root, with `-w /src/snes`
+      and `-w /src/snes/test`.
+- [x] `census.py` gained `--then=<rev>`: it reads the trees out of git, so the pre-migration numbers
+      stay re-runnable after the files move. That re-measurement corrected this folder's own
+      denominators — the ports carry **31 066** tracked lines (**26 166** of code and tooling), so the
+      redundancy was **17.0 %** and **20.1 %**, not the 16.8 % and 20.2 % a working tree with untracked
+      build output printed. The redundant count itself, 5 272, is the same in both.
+- [x] Open, on purpose: phase 0 (the ABI assert header — the shape is settled, `sizeof` asserts under
+      `__SDCC`, offsets measured by the probe, because SDCC will not fold `offsetof`) and phase 3 (the
+      fixture oracle's home; it is shared by reference today, so moving it is cosmetic).

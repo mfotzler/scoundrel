@@ -73,19 +73,30 @@ Consequence: a `common/` directory is fine — the engine's includes are bare (`
 nothing in the tree today. A shared `game.h` and a per-port `game.h` must never coexist, which is
 another argument for moving the copies rather than symlinking them.
 
-## 2.5 The SNES container cannot see the repo root — today
+## 2.5 The SNES container could not see the repo root — widened, and what that took
 
-`snes/tools/snes.sh:33-34`:
+`snes/tools/snes.sh` used to read:
 
 ```sh
 podman) MOUNT_VOL="$SNES:/src:Z" ;;
 docker) MOUNT_VOL="$SNES:/src" ;;
 ```
 
-The container mounts **`snes/`** at `/src` and runs `make -w /src` for the ROM and `-w /src/test` for
-the host suite. **A `common/` directory at the repo root is not visible inside the SNES build.** That
-is a one-line change (mount the repo root, work in `/src/snes`, keep the `:Z` label podman needs for
-SELinux) — small, and the kind of thing that has to be named before phase 2, not discovered during it.
+The container mounted **`snes/`** at `/src` and ran `make -w /src` for the ROM and `-w /src/test` for
+the host suite. **A `common/` directory at the repo root was not visible inside the SNES build.** The
+change is the one predicted — mount `$ROOT` at `/src`, work in `/src/snes` for the ROM and
+`/src/snes/test` for the suite, keep the `:Z` label podman needs for SELinux — and it is in the script.
+
+What the one line did not cover, and the build found:
+
+- **`SRC` is one directory.** `snes_rules` globs `$(SRC)/*.c` as a string, so a list yields the bare
+  word `src` — the directory matches, the port's own `src/ui/snes/*.c` vanish from `$(CFILES)`, and the
+  word reaches the generated `linkfile`. Sources join the build by appending to `$(CFILES)` after the
+  include.
+- **`%.sfc: $(OFILES)` is expanded at the include**, so a shared source added afterwards is in the
+  `linkfile` but not in the link's prerequisites. `$(ROMNAME).sfc: $(OFILES)` says it again.
+- **The image has no node.** make, gcc, clang, python: a gate the SNES suite runs has to be Python, or
+  it is `Error 127`.
 
 The two handheld builds need nothing of the kind: their manifests pass absolute source and header paths
 to romdev's WASM toolchain (`gg_rom.mjs:37-59` lists them under `src/game`, `assets`, `src/ui/gg`), and

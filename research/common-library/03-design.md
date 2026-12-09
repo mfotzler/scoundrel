@@ -152,18 +152,19 @@ Those live in the port's `gg_layout.h` / `gb_layout.h`, which the kernel reads.
   honoured**: the encoder is per-platform, the gate that inverts it is per-platform, and the canvas is
   the shared third party. A single shared encoder is exactly the thing that must not be built.
 
-## 3.5 The build edits, file by file
+## 3.5 The build edits, file by file — as executed
 
-| Build system                                       | Edit                                                                                                                                                                |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `snes/test/Makefile:18`                            | `ENGINE := ../../common/src/game/cards.c … rng.c`; `HEADERS`; `-I../../common/src/game`                                                                             |
-| `gb/test/Makefile`, `gamegear/test/Makefile`       | Same three lines, plus `FIXTURES := ../../common/fixtures/cases.txt`                                                                                                |
-| `snes/Makefile:23`                                 | `C_SOURCES` wildcard gains `../common/src/game/*.c *.h` (§2.4: no basename collisions)                                                                              |
-| `snes/tools/snes.sh:33-34`                         | Mount the repo root, `-w /src/snes` for the ROM build, `-w /src/snes/test` for the suite, keep `:Z` for podman (§2.5)                                               |
-| `gb/tools/gb_rom.mjs`, `gamegear/tools/gg_rom.mjs` | Four `sourcesPaths` and four `includePaths` entries point at `common/src/game`; the bare-name registration stays, so the engine's `#include "cards.h"` is untouched |
-| `*/tools/mutate.mjs:49`                            | One TSV path; the file column names the shared tree                                                                                                                 |
-| `*/tools/engine_sync.mjs`                          | Deleted, with its `sync-test` target; `scoundrel_abi.h` replaces it (§3.2)                                                                                          |
-| `gamegear/.gitignore`                              | Nothing: the ROMs of record stay in the ports, where the docs quote their hashes                                                                                    |
+| Build system                                       | Edit, and what the build added to the plan                                                                                                                                                                         |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `snes/test/Makefile`                               | `COMMON := ../../common`, `ENGINE := $(COMMON)/src/game/*.c`, `RULES`/`FIXTURE_RUNNER`/`TEST_H` name `common/test`, `-I$(COMMON) -I$(COMMON)/test`; gains `sync-test`                                              |
+| `gb/test/Makefile`, `gamegear/test/Makefile`       | The same, by `../../common`. `FIXTURES` still points at `../../snes/fixtures/cases.txt` — phase 3 is open, the oracle is shared by reference today                                                                 |
+| `snes/Makefile`                                    | Not a wildcard: append `$(wildcard ../common/src/game/*.c)` to `CFILES` **after** the include, in the engine's old slot so link order is unchanged, recompute `OFILES`, and add `$(ROMNAME).sfc: $(OFILES)` (§2.5) |
+| `snes/tools/snes.sh`                               | Mount the repo root, `-w /src/snes` for the ROM build, `-w /src/snes/test` for the suite, keep `:Z` for podman (§2.5)                                                                                              |
+| `gb/tools/gb_rom.mjs`, `gamegear/tools/gg_rom.mjs` | A `home(rel)` resolver: an engine key keeps its `src/game/x.c` name, so the translation units are named as they always were, and resolves against `common/`                                                        |
+| `*/tools/mutate.mjs`                               | `home(file, portRoot, sharedRoot)` maps the list's `src/game/…` column to the shared tree; `common/` is copied beside the port's copy; the tree digest covers both                                                 |
+| `*/tools/engine_sync.*`                            | Two comparison scripts (61 and 65 lines) deleted; one **ban** in `common/tools/engine_sync.py`, in Python, run by every port's `make test` (§2.5, no node in the image)                                            |
+| `.gitignore`                                       | The shared engine gains the SNES build's `*.ps *.asm *.asp *.obj *.dbg`: the ROM build drops intermediates beside its sources, in the shared tree as in the port's                                                 |
+| The ports' ROMs of record                          | Unchanged: they stay in the ports, where the docs quote their hashes                                                                                                                                               |
 
 ## 3.6 What the shared library buys that the copies cannot
 

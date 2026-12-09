@@ -24,6 +24,43 @@ is not finished, and the diff is the diagnosis.
 | 5     | The 8-bit UI kernel, incl. the seed fix for `gb` | 632 × 2 → ×1   | **gb, gg move**  | days  | real: the renderer, so the emulator gates are the judge |
 | 6     | The art shape master                             | ~1 table       | art bytes only   | days  | measure first (06)                                      |
 
+## Landed: phases 1, 2 and 4, measured on the shared tree
+
+Executed at the commit this folder is in. The phase table above stays as the plan; this is what the
+tree says now, with the numbers the gates printed.
+
+| Phase                 | Acceptance test, as written          | Measured                                                                                                                                                         |
+| --------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 — the engine        | all three cartridge hashes unchanged | `.sfc ae5cb00a4f0d8f54…` 262 144 B from a clean container build; `.gb 28a695bb…` and `.gg 1af2676e…` `cmp`-identical to the baseline carts                       |
+| 2 — the suite         | the check counts must not move       | rules **153 580** in all three ports from one `common/test/test_rules.c`; fixtures **878** × 3; UI unchanged per port: **65 112** SNES, **624** GB, **3 221** GG |
+| 4 — the mutation gate | every mutant killed, one list        | **159 mutants, 159 killed, 0 survived, 0 unapplied** in each of the three gates, each gate mutating one `common/src/game` file                                   |
+| — the ban             | the copies stay gone                 | `make sync-test` in all three ports, and in the SNES container: 8 files, 552 lines, sha256 `8e284c72dc8498b4…`                                                   |
+
+The edits that the plan did not predict, each now written in the file it bit:
+
+- **`snes/Makefile`.** The plan said "1 wildcard". The SDK's `snes_rules` globs `$(SRC)` by string
+  concatenation, so `SRC` is one directory and a list silently deletes the port's own sources from the
+  build (the glob yields the bare word `src`, which matches the _directory_, and that word then lands
+  in the generated `linkfile`). The shared sources are appended to `$(CFILES)` after the include, in
+  the slot the engine's own glob used to fill, so the linker's order — and the cartridge's bytes —
+  stand still; `$(OFILES)` is recomputed; and the link gains `$(ROMNAME).sfc: $(OFILES)`, because
+  `%.sfc: $(OFILES)` was expanded at the include, before the shared files had names. Without that last
+  line the build dies at `LOAD_FILE_DATA: Could not open file "../common/src/game/cards.obj"` while
+  linking the port's stale `.obj` files.
+- **The container mount widened** (§2.5), exactly as the constraint said: `$ROOT:/src`, `-w /src/snes`
+  for the ROM, `-w /src/snes/test` for the suite.
+- **The suite travels by the suite's own path.** `test_rules.c` includes `"../src/game/cards.h"`, which
+  resolves against `common/test/`, so one file compiles from every port's test build; the ports add
+  `-I../../common` for their UI's `"src/game/game.h"` and `-I../../common/test` for `test.h`.
+- **The gates in `common/` are Python, not node.** The SNES port's `make test` runs in the container
+  image — make, gcc, clang, python, no node — and the sync gate returned `Error 127`.
+- **The mutation harnesses learned where a rule lives.** Each `mutate.mjs` now maps the list's
+  `src/game/…` file column to the shared tree (`home()`), copies `common/` beside the port's copy of
+  the tree, and digests both trees for its "the tree is as it was" guard.
+- **Phase 3 is open**: the fixture oracle is still `snes/fixtures/cases.txt`, read by relative path
+  from all three ports (`FIXTURES := ../../snes/fixtures/cases.txt`). It is shared by reference
+  already, so moving it is cosmetic and was left alone.
+
 ## Phase 0 — pin the ABI, change no paths
 
 Add `common/src/game/scoundrel_abi.h` (§3.2) and `#include` it from each port's `game.h` **while the

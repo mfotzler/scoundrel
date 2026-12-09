@@ -8,20 +8,20 @@ design, and the port itself.
 
 Working, tested code:
 
-| Piece                                    | Status                                                                            |
-| ---------------------------------------- | --------------------------------------------------------------------------------- |
-| `src/game` — rules engine in pure C      | Done: 153 559 host unit checks, 878 shared-scenario checks                        |
-| `src/ui/snes/ui.c` — screens + input map | Done, 65 112 headless test checks through a mock SDK (`test/mock/`)               |
-| `src/ui/snes/main.c` — hardware bring-up | Done                                                                              |
-| Shared scenarios (`fixtures/cases.txt`)  | Done: the same file drives the TypeScript tests and the C runner, checksum-pinned |
-| Mutation gate (`tools/mutants.tsv`)      | Done: **159 wrong rules, 159 killed**                                             |
-| `scoundrel.sfc` — 256 KB LoROM FastROM   | Builds clean: 65% ROM used (incl. 16 KB art), 6% WRAM, wlalink header             |
-| Playable text-mode game                  | Yes: title → room (4 cards, HUD, cursor) → game over, D-pad + A/B/X/Start         |
-| Flicker-free frame loop                  | Done, see "Frame budget" below                                                    |
-| Card art (125 tiles, 64×64 cards)        | Done, see "Card art" below                                                        |
-| Dungeon wall on the text layer           | Done, see "Dungeon background" below                                              |
-| Emulator CI (`luna test`)                | Done: 5 manifests play the real ROM, 0 skipped                                    |
-| Music                                    | Not started (`snesmod`)                                                           |
+| Piece                                         | Status                                                                                 |
+| --------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `../common/src/game` — rules engine in pure C | Done: 153 580 host unit checks, 878 shared-scenario checks. One copy, three cartridges |
+| `src/ui/snes/ui.c` — screens + input map      | Done, 65 112 headless test checks through a mock SDK (`test/mock/`)                    |
+| `src/ui/snes/main.c` — hardware bring-up      | Done                                                                                   |
+| Shared scenarios (`fixtures/cases.txt`)       | Done: the same file drives the TypeScript tests and the C runner, checksum-pinned      |
+| Mutation gate (`tools/mutants.tsv`)           | Done: **159 wrong rules, 159 killed**                                                  |
+| `scoundrel.sfc` — 256 KB LoROM FastROM        | Builds clean: 65% ROM used (incl. 16 KB art), 6% WRAM, wlalink header                  |
+| Playable text-mode game                       | Yes: title → room (4 cards, HUD, cursor) → game over, D-pad + A/B/X/Start              |
+| Flicker-free frame loop                       | Done, see "Frame budget" below                                                         |
+| Card art (125 tiles, 64×64 cards)             | Done, see "Card art" below                                                             |
+| Dungeon wall on the text layer                | Done, see "Dungeon background" below                                                   |
+| Emulator CI (`luna test`)                     | Done: 5 manifests play the real ROM, 0 skipped                                         |
+| Music                                         | Not started (`snesmod`)                                                                |
 
 The engine has **no** hardware includes; the UI has **no** rules. Same boundary as
 `src/game` / `src/ui/cli` in the TypeScript original.
@@ -91,7 +91,7 @@ deck — and a test that asserts exact cards has to know that deck. `tools/seed_
 pure-C rules the cartridge runs and prints the room a seed deals and what engaging it costs:
 
 ```sh
-cc -std=c99 -O1 -Isnes/src/game snes/tools/seed_probe.c snes/src/game/{cards,deck,game,rng}.c -o build/seed_probe
+cc -std=c99 -O1 -Icommon/src/game snes/tools/seed_probe.c common/src/game/{cards,deck,game,rng}.c -o build/seed_probe
 ./build/seed_probe 46 46   # the room tests/death.toml is pinned to
 ./build/seed_probe         # frames 20..140, marked where a room kills the player
 ```
@@ -296,7 +296,7 @@ them, and the merged port keeps them:
   and damage are `int16_t`.
 - **Fixed sizes, no allocation.** A 44-card deck, a 4-card room, an engagement list of 3, 13 attached
   monsters, a 44-byte `game_state_t` block. Nothing is `malloc`ed, nothing is freed, no recursion.
-- **No hardware on the logic side of the boundary.** `src/game` may not include `pvsneslib.h` (it
+- **No hardware on the logic side of the boundary.** `../common/src/game` may not include `pvsneslib.h` (it
   includes no header that touches hardware at all); `src/ui/snes` may not contain a rule. The UI
   derives its own text from the state, and the engine returns 0 / -1 — it has no message ids and no
   strings.

@@ -1,18 +1,23 @@
 # 1. The census: what is duplicated, measured
 
-Method, so every number here can be re-run: `python3 research/common-library/census.py`. It walks the
+Method, so every number here can be re-run: `python3 research/common-library/census.py --then=fdcd79c`.
+That revision is the one the census was taken on — one engine copy and one suite copy per port — and
+the flag reads the trees out of git, so the numbers below survive the migration they recommended.
+Plain `census.py` measures the tree as it stands, and its section 5 is the after-state. It walks the
 three port trees (vendor, build and cache directories excluded), hashes every source, computes
 line-sequence similarity between candidate pairs (`difflib.SequenceMatcher`, `autojunk=False`), parses
 C function bodies by brace matching, and classifies each shared-name function by similarity. Files
-counted: `.c .h .s .py .mjs .tsv .txt .sh .json .md`. Two denominators, both measured: the whole port
-trees (sources, tools, fixtures and the port's own docs) are **snes 9 584, gb 10 258, gamegear 11 449 —
-31 291 lines**; the code and tooling under `src/`, `assets/`, `test/`, `tools/` is **8 450 / 8 227 /
-9 353 — 26 030**.
+counted: `.c .h .s .py .mjs .tsv .txt .sh .json .md`, **the files git tracks** — the first draft of
+this document measured a working tree and so counted 225 lines of untracked build output, which moved
+the denominators and nothing else. Two denominators, both measured at `fdcd79c`: the whole port trees
+(sources, tools, fixtures and the port's own docs) are **snes 9 359, gb 10 258, gamegear 11 449 —
+31 066 lines**; the code and tooling under `src/`, `assets/`, `test/`, `tools/` is **8 495 / 8 260 /
+9 411 — 26 166**.
 
 ## 1.1 Byte-identical, across ports
 
 Eleven files exist in three ports with **identical bytes**. Redundant lines are the copies beyond the
-first: **5 272**, which is 16.8 % of the ports' 31 291 lines and 20.2 % of the 26 030 lines of code and
+first: **5 272**, which is 17.0 % of the ports' 31 066 lines and 20.1 % of the 26 166 lines of code and
 tooling.
 
 | Lines | ×ports | The files           | Role                       |

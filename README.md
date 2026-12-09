@@ -13,11 +13,9 @@ Unit tests and mutation tests are a must. We want good code quality.
 - `src/game` — game logic only: cards, deck, dungeon rooms, player (health and weapons), and the game itself (win, loss, score). No UI imports.
 - `src/ui/cli` — the command line terminal UI: drives `src/game` and renders it. No game rules of its own.
 - `src/ui/web` — the web frontend: drives `src/game` in the browser and keeps finished runs in a localStorage leaderboard. No game rules of its own. The app shell it renders into lives in `web/`.
-- `snes/src/game` — the same rules in pure C, for a cartridge: no hardware includes, no allocation, integers only. Tested twice over on the host, and against the shared scenarios the TypeScript reads (`snes/fixtures/cases.txt`).
+- `common/src/game` — the same rules in pure C, **one copy compiled by all three cartridges** (65816, sm83, z80): no hardware includes, no allocation, integers only. Tested on the host by every port, and against the shared scenarios the TypeScript reads (`snes/fixtures/cases.txt`). `common/test` is the rules suite and the shared-scenario runner, compiled by all three ports' test builds; `common/tools/engine_sync.py` bans a port from owning a copy of either. `research/common-library/` is the measurement that moved them.
 - `snes/src/ui/snes` — the cartridge UI on PVSnesLib: sprites, the text console, the pad. No game rules of its own.
-- `gb/src/game` — the same C rules again, a **byte-identical copy** of `snes/src/game`, compiled for the Game Boy's sm83. A test diffs the two trees, so the two cartridges cannot drift into two rulebooks.
 - `gb/src/ui/gb` — the cartridge UI on the Game Boy's tile map: 20×18 tiles, the card faces and glyphs as background tiles, the cursor as sprites, the `JOYP` pad. No game rules of its own.
-- `gamegear/src/game` — the same C rules a third time, a **byte-identical copy** of `snes/src/game`, compiled for the Game Gear's Z80 by the same test that diffs the other two.
 - `gamegear/src/ui/gg` — the cartridge UI on the Game Gear's VDP: the 20×18 tile grid inside the console's visible 160×144 window, the faces and glyphs as 4bpp planar background tiles, the cursor as four sprites, the port `$BF`/`$DC` pad. No game rules of its own.
 
 ## Scripts
@@ -124,9 +122,15 @@ The user receives negative score for the sum of all monsters remaining in the du
 
 # Cartridge Ports
 
-The rules exist three times in C — `snes/src/game`, `gb/src/game` and `gamegear/src/game`, byte-identical
-copies — beside the TypeScript original, so they are tested as one thing. `snes/fixtures/cases.txt` is a
-set of scenarios all four implementations read, and the checksum at the end of the file proves the runners read the
+The rules are one module in C: `common/src/game`, compiled by all three cartridges — the SNES's
+65816, the Game Boy's sm83 and the Game Gear's z80 — from the same bytes. It used to be three
+one copy, where it used to be three byte-identical copies kept in step by a test; `research/common-library/` is the measurement that
+ended that, and `common/tools/engine_sync.py` is the gate that keeps it true: no port tree owns an
+engine file, and every port's build names the shared tree. The rules suite is shared the same way —
+`common/test/{test_rules.c,fixtures.c,test.h}` compiles in all three ports' test builds — and
+`snes/tools/mutants.tsv` was already shared by reference, so a wrong rule is now caught by three
+gates over one file. `snes/fixtures/cases.txt` is a set of scenarios all four implementations read,
+and the checksum at the end of the file proves the runners read the
 same bytes. That file is the oracle: when a rule changes, it changes first, regenerated from the
 TypeScript by `node snes/tools/gen_fixtures.mjs`.
 
