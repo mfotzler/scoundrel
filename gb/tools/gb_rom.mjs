@@ -132,13 +132,13 @@ const checks = [
     name: 'the cartridge header is a real cartridge header',
     how: 'the postBuild verify: `node gb/tools/patch_title.mjs --check`',
     expect:
-      'title SCOUNDREL at $0134, the Nintendo logo at $0104, $0143 0x00 (DMG only), $0147 0x00 (ROM only), $0148 0x00 (32 KB), $0149 0x00 (no RAM), licensee 0x33, the header checksum at $014D 0x04 and the global checksum at $014E/$014F 0xb48e, both true. Measured on the linked binary before the step: the title $FF-padded, $0147 0x03, $0149 0x02, licensee 0xffff, header checksum 0xf7 (not the sum), global 0xc88e - and --check fails it on every one of those',
+      'title SCOUNDREL at $0134, the Nintendo logo at $0104, $0143 0x00 (DMG only), $0147 0x00 (ROM only), $0148 0x00 (32 KB), $0149 0x00 (no RAM), licensee 0x33, the header checksum at $014D 0x04 and the global checksum at $014E/$014F 0xb0e6, both true. Measured on the linked binary before the step: the title $FF-padded, $0147 0x03, $0149 0x02, licensee 0xffff, header checksum 0xf7 (not the sum), global 0xc4e6 - and --check fails it on every one of those',
   },
   {
     name: 'the build is the build twice',
     how: 'build to two output paths and compare, with no patch step',
     expect:
-      'the linked bytes are identical from either path - measured 41c79ae92cc2e027... for both, 32 768 bytes; the patched ROM in the tree is 491c0e458a71639a.... Run the patch step and verify, because the sha the checks below are dated by is the patched ROM',
+      'the linked bytes are identical from either path - measured 4153716193b16e99... for both, 32 768 bytes; the patched ROM in the tree is 28a695bb4b97d2df.... Run the patch step and verify, because the sha the checks below are dated by is the patched ROM',
   },
   {
     name: 'the cartridge reports its own layout, and it is the documented one',
@@ -204,7 +204,13 @@ const checks = [
     name: 'the screen spells itself out',
     how: "frame({op:'screenshot', path:build/x.png}) at a settled screen, then `node gb/tools/screen_text.mjs build/x.png`",
     expect:
-      "every 8x8 cell of the frame matches an art tile, so the decoder prints text with no unmatched cells. The title says SCOUNDREL, A CARD CRAWL, SEED 12345, HEARTS HEAL, DIAMONDS ARM YOU, SPADES CLUBS HURT, PRESS START; the room says HEALTH 20/20 DECK 40, WEAPON -- TAKEN 0, POTION READY, ENGAGED NONE, A ENGAGE B AVOID, SEL WEAPON START NEW, and draws the card faces; the end screen says YOU WERE SLAIN, SCORE -186, HEALTH LEFT 0, MONSTERS LEFT 186, SEED -575, the card that ended the run (THE 6S HITS YOU / FOR 4) and PRESS START, with none of the room's rows left under it. This is the gate that sees a missing glyph, a number off the edge and a screen that kept the previous screen's rows: verified:true is true of all three",
+      "every 8x8 cell of the frame matches an art tile, so the decoder prints text with no unmatched cells. The title says SCOUNDREL, A CARD CRAWL, SEED 12345, HEARTS HEAL, DIAMONDS ARM YOU, SPADES CLUBS HURT, PRESS START; the room says HEALTH 20/20 DECK 40, WEAPON -- TAKEN 0, POTION READY, ENGAGED NONE, A ENGAGE B AVOID, SEL WEAPON START NEW, and spells the card faces - measured `3S`, `KC`, `6S`, `9H`; the end screen says YOU WERE SLAIN, SCORE -186, HEALTH LEFT 0, MONSTERS LEFT 186, SEED -575, the card that ended the run (THE 6S HITS YOU / FOR 4) and PRESS START, with none of the room's rows left under it. This is the gate that sees a missing glyph, a number off the edge and a screen that kept the previous screen's rows: verified:true is true of all three",
+  },
+  {
+    name: 'the card face spells its suit as a letter',
+    how: "the decoded rank row of every face in the room (frame({op:'screenshot'}) at scale 1, then tools/screen_text.mjs), and the two host tests that read the face back: test_the_cards_read_as_their_cards, test_the_suit_letter_is_the_kind_the_rules_use",
+    expect:
+      "the face's top row is the rank and the suit letter, in the cells right of the frame's corner: measured `3S`, `KC`, `6S`, `9H` on 28a695bb..., with the letter at x+1+the rank's length - so `10S` takes three of the face's five cells and `2H` two. The cell is GLYPH('H'|'D'|'S'|'C'), and the suite asserts it is **not** the 8x8 silhouette tile that used to sit there. The letter and the rules agree by construction and by the deck walk: every card the engine calls a potion letters H, every weapon D, every monster S or C, over the 40-card deck of a dealt game. The 16x16 centre icon stays: the letter is the unambiguous statement, the shape is the loud one",
   },
   {
     name: 'no line runs off the screen',
@@ -216,7 +222,7 @@ const checks = [
     name: 'a scripted playthrough plays a run to its end',
     how: "input({op:'set'}) presses of A with a 12-frame hold and a 10-frame release - the emulator takes 7 to 10 frames to deliver an edge, and a 3-frame hold measures a game that answers nothing - reading the state's page between presses, then 40 frames to settle and a screenshot",
     expect:
-      "the script is 30 frames to settle, START held 12 frames and released 12, then A held 12 and released 12 until `status` moves: the run ends on the cartridge. Measured, seed 64 961: three presses, health 20, 17, 4, 0; deck_length 40 throughout (no room was completed); room_length 4, 3, 2, 1; engaged 1, 2, 3; status 0 until the last press, then 2 (lost); score 65 350 (-186), the number the end screen prints. The card that ends it is `84`, 6 of spades, and the end screen says THE 6S HITS YOU FOR 4. Five presses in the pass whose START landed ten frames later: the seed is the frame, so the length of a run is not fixed, and this check pins the shape - the presses, the health to zero, `status` 2, the killer named on the panel - not one run's numbers. `verified:true` at the title, in the room and on the end screen, with the frame counter advancing throughout: a ROM that stops answering its input stops its counter, which is how a wedge shows up in numbers",
+      "the script is 30 frames to settle, START held 12 frames and released 12, then A held 12 and released 12 until `status` moves: the run ends on the cartridge. Measured, seed 64 961: three presses, health 20, 17, 4, 0; deck_length 40 throughout (no room was completed); room_length 4, 3, 2, 1; engaged 1, 2, 3; status 0 until the last press, then 2 (lost); score 65 350 (-186), the number the end screen prints. The card that ends it is `84`, the face spells it `6S`, and the end screen says THE 6S HITS YOU FOR 4 - one notation on the card and on the panel. Five presses in the pass whose START landed ten frames later: the seed is the frame, so the length of a run is not fixed, and this check pins the shape - the presses, the health to zero, `status` 2, the killer named on the panel - not one run's numbers. `verified:true` at the title, in the room and on the end screen, with the frame counter advancing throughout: a ROM that stops answering its input stops its counter, which is how a wedge shows up in numbers",
   },
   {
     name: 'an idle frame paints nothing',
@@ -228,13 +234,13 @@ const checks = [
     name: 'a frame is cheap',
     how: "frame({op:'timing', frames:300, warmup:30, window:120, input:'0:start:2,20:right+a:120,200:left+b:80'}) over a run that plays",
     expect:
-      '0.166 ms mean of a 16.7 ms frame (measured: 0.122 min, 0.166 mean, 0.154 p50, 0.247 p95, 0.258 p99, 0.512 max over 300 frames of a scripted run), and contention.exclusive true, noisy false; the gambatte core renders on the CPU, so gpuMs says there is nothing to time',
+      '0.158 ms mean of a 16.7 ms frame (measured: 0.150 min, 0.158 mean, 0.155 p50, 0.168 p95, 0.203 p99, 0.449 max over 300 frames of a scripted run), and contention.exclusive true, noisy false; the gambatte core renders on the CPU, so gpuMs says there is nothing to time',
   },
   {
     name: 'no flashing',
     how: "frame({op:'flash', frames:900, warmup:2, steps:...}) over a run that plays - a schedule of 6-frame taps of A, B, left and right, each released for 6 frames, after a START press",
     expect:
-      "verdict:'ok' and checkOk:true - its 8 Hz full-screen control must fail, or the check proves nothing (measured: it does). 1 flash in a second (red 0), 1 field (red 0), no flicker, motion 0.00054 at the **default** bound, and the hardest two-frame rise 0.562, reported and bounded only by an explicit maxRise. The control measures 0.0431 motion, 9 flashes a second and flicker 0.371 at 8.0 Hz. The input schedule is part of the check: the same 900 frames on a schedule that holds buttons down - no edges, so no presses - measures 0.00044 and fails as 'the frames hardly change', which is the check's own guard against a still picture",
+      "verdict:'ok' and checkOk:true - its 8 Hz full-screen control must fail, or the check proves nothing (measured: it does). 1 flash in a second (red 0), 1 field (red 0), no flicker, motion 0.0008 at the **default** bound, and the hardest two-frame rise 0.562, reported and bounded only by an explicit maxRise. The control measures 0.0438 motion, 8 flashes a second and flicker 0.371 at 8.0 Hz. The input schedule is part of the check: the same 900 frames on a schedule that holds buttons down - no edges, so no presses - measures 0.00044 and fails as 'the frames hardly change', which is the check's own guard against a still picture",
   },
 ];
 
@@ -260,7 +266,7 @@ const manifest = {
   checks,
   notes: [
     'The link fills the header with rgbfix defaults, so `node gb/tools/patch_title.mjs` runs straight after it - title, ROM-only cart bytes, both checksums - and `--check` verifies a ROM without writing. gb.sh rom prints the manifest and verifies the ROM in the tree; a ROM that has not had the step fails there.',
-    'The build is deterministic: the same sources link to the same 32 768 bytes from either output path (measured: 41c79ae92cc2e027... twice, unpatched), and the patched ROM in the tree is 491c0e458a71639a.... The header size byte $0148 is 0x00: 32 KB, the whole image.',
+    'The build is deterministic: the same sources link to the same 32 768 bytes from either output path (measured: 4153716193b16e99... twice, unpatched), and the patched ROM in the tree is 28a695bb4b97d2df.... The header size byte $0148 is 0x00: 32 KB, the whole image.',
     'gb/src/game is snes/src/game byte for byte: make -C gb/test sync-test proves it, and the mutant list is shared for the same reason. The build pre-flight lint reports C89 mid-block declarations in src/game - warnings, not errors: the engine is copied from the SNES port and is not edited here, and sdcc reports its own line numbers off by one, so the lint `file`/`line` for src/game are advisory.',
     'output:"project" does not compile nested .c files, so the ROM is built from this manifest with output:"rom". Every header is registered twice, as `<dir>/<name>` and bare `<name>`, because the build flattens the translation units; a header named once fails the build with "Can\'t open include file" naming the .c that included it.',
     "The tile pool is generated by tools/make_art.py and gated by tools/check_art.py; scoundrel.gb includes it. Measured: 140 of 256 tiles with ink, every string-literal character glyphable, every sprite tile below 128 - one 4 KB tile block is shared by the BG and the sprites (LCDC 0x9b), so a sprite tile at 128 or above is a BG tile drawn as a sprite. The 26 tiles the card faces added (the six 16x16 centre icons at 20..43 and the frame's two middle edges) are BG-only, below the glyph block, so they cost no glyph slot: the cursor at 12..15 is still the only tile a sprite draws. check_art.py proves each 16x16 icon is its 8x8 silhouette at 2x by decoding the four tiles back into one grid and comparing the ink.",

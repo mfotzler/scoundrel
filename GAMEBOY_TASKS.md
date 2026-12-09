@@ -476,6 +476,62 @@ tiles with ink`, up from 114.)
   bitmaps, so a cell can name tile 25 where the map says tile 39 in a frame whose staged map equals VRAM
   cell for cell. The map bytes are the truth; the decode is the picture.
 
+## Phase 11 — the face spells its suit
+
+A second report on the same problem: "still hard to tell them apart. Use a letter for the suit, like
+2H". A silhouette is a thing to learn; a letter is a fact stated in an alphabet the player is already
+reading. The face's top row spells the card now, and the shape stays under it.
+
+- [x] Fit the letter in the face. (Done, and it fits with room to spare: the rank is one cell, two for a
+      10, and the suit letter goes right behind it — `2H`, `KC`, `10S`, three of the face's five cells at
+      the widest. `suit_letter(card)` is `"HDSC"[card_suit(card)]`.)
+- [x] Make the letter the game's own. (Done: the legend says HEARTS HEAL / DIAMONDS ARM YOU / SPADES
+      CLUBS HURT, the engagement list reads ENGAGED: 5H 7S 9D, and the end panel says THE 6S HITS YOU
+      FOR 4. The face used a silhouette and the rest of the game used letters; a card and the message
+      about it now read the same way.)
+- [x] Assert it as a letter, not as "a tile is there". (Done: the suite asserts `GLYPH(letter)` in the
+      cell and that the cell is **not** the 8×8 silhouette that used to sit there, and
+      `test_the_suit_letter_is_the_kind_the_rules_use` walks the 40-card deck of a dealt game — every
+      potion H, every weapon D, every monster S or C. **624** checks, up from 539.)
+- [x] Keep the 16×16 centre. (Done: the letter is the unambiguous statement, the centre icon is the loud
+      one, and a face says its kind in one cell and across four. The 8×8 suit silhouettes are drawn by
+      nothing on a face now; they stay in the set as the spec the icons are doubled from, which
+      `check_art.py` proves.)
+- [x] Re-run the gate on the new ROM. (Done: the record below. The gate is **19** checks — the face's
+      letters are one of them.)
+
+### The record
+
+| Gate                                | Result on the current ROM (`28a695bb…`, 32 768 bytes; the unpatched link `41537161…`, identical from two output paths)                                                                                                                                                                                                                                                                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make -C gb/test test`              | rules **153 580**, screens **624** (every face's rank **and suit letter** read back, the letter asserted not to be the old silhouette, the deck walked for letter-against-rule agreement), scenarios **878**, engine sync **8 files** byte for byte                                                                                                                                                           |
+| `node gb/tools/mutate.mjs`          | **159 mutants: 159 killed, 0 survived, 0 unapplied**; the tree unchanged by the run (run after this phase's C changes)                                                                                                                                                                                                                                                                                        |
+| `python3 gb/tools/check_art.py`     | `ART OK: 140/256 tiles with ink` — the art did not change in this phase: the letters are glyphs the set already had                                                                                                                                                                                                                                                                                           |
+| `node gb/tools/gb_rom.mjs`          | manifest + **19** emulator checks, none `FAILING`, then `patch_title.mjs --check`: **ok**, header checksum `0x04`, global `0xb0e6`. Pre-patch the link says title `$FF`-padded, `$0147 0x03`, `$0149 0x02`, licensee `0xffff`, header checksum `0xf7`, global `0xc4e6`                                                                                                                                        |
+| the face, decoded                   | the room's four faces spell **`3S`, `KC`, `6S`, `9H`** in the rank row, each with a 16×16 centre shape under it (spade, club, spade, potion) and the frame closed on all four sides; every cell of the frame matched an art tile, so the decode is the text on screen                                                                                                                                         |
+| the layout probe, the pins, the DMA | magic `0x5c4b`, `probe_size` **313**, `game_addr` = `state_ptr` = **`$D800`**, `map_addr` `$D300`, `oam_src_addr` `$D000`; the DMA register reads **`$D0`**; the calltest page answers `4 660 / 222 / $D800 / 1`                                                                                                                                                                                              |
+| the dealt room, measured            | the same seed as Phase 10 — **64 961** — and the same numbers: health 20, deck 40, room 4, `deck_sum` **4 493** + `room_sum` **471** = **4 964**, the page's own 44 card bytes adding to **4 964** too, room `81 cb 84 07`, score −186. The face change moved no rule: the deck, the sums and the run are byte-for-byte the same game                                                                         |
+| a scripted playthrough              | **three presses to the end** (the Phase 10 script, unchanged): health 20, 17, 4, 0; room 4, 3, 2, 1; engaged 1, 2, 3; status 0 until the last, then **2**; score −186. The card that ends the run is `84`, its face spells **`6S`**, and the panel says `THE 6S HITS YOU / FOR 4` — one notation on the card and on the screen that explains it                                                               |
+| the end screen                      | `YOU WERE SLAIN`, `SCORE -186`, `HEALTH LEFT 0`, `MONSTERS LEFT 186`, `SEED -575`, the killer named, `PRESS START` — with **0 cells** of map difference, **0 rows owed** and all four cursor Y bytes **0**; `verified:true` at the title, in the room and here. Over the 400 idle frames after it: `paints` +0, `idle_frames` +400, `map_dropped` +0, `map_requeued` +0, `map_flush_bytes` 0, map still equal |
+| `frame({op:'timing'})`              | 300 frames of a scripted run: **0.158 ms mean** of a 16.7 ms frame — 0.150 min, 0.155 p50, 0.168 p95, 0.203 p99, **0.449 max** — `contention.exclusive: true`, `noisy: false`                                                                                                                                                                                                                                 |
+| `frame({op:'flash'})`               | 900 frames over the tap schedule: `verdict:'ok'`, `checkOk:true`, 1 flash in a second (red 0), 1 field (red 0), no flicker, rise 0.562, motion **0.0008** at the **default** bound; its 8 Hz control fails as it must (0.0438 motion, 8 flashes a second, flicker 0.371 at 8.0 Hz)                                                                                                                            |
+
+### What this phase corrected in the record before it
+
+- The ROM hashes and the global checksum: Phase 10's `491c0e45…` / `41c79ae9…` and `0xb48e` are that
+  build; this one is `28a695bb…` / `41537161…` and `0xb0e6`.
+- The screens suite: 510 → 539 → **624**.
+- The gate: 18 checks → **19**, the new one reading the face's rank-and-letter row.
+- A card face shows **no** 8×8 suit silhouette any more: the corner is a letter and the centre is a
+  16×16 shape. The 8×8 silhouettes are still in the tile set, and `check_art.py` still proves the 2×
+  relation, so the icons' spec is not a comment.
+- The measured run is **the same game** as Phase 10's — seed 64 961, three presses, health 20 → 17 → 4 →
+  0, score −186 — which is the point: a drawing change that moved the deck would have shown up as a
+  different seed and a different sum.
+- The timing and flash numbers are this ROM's. The frame is 8 µs cheaper on average than Phase 10's
+  (0.166 → 0.158 ms): the face writes a glyph where it used to write a tile, and the paint path is the
+  same length.
+
 ## Known, and open
 
 - **A seed prints as a signed number.** The end screen draws `SEED -5585` where the title drew
