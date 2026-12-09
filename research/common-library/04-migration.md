@@ -1,0 +1,170 @@
+# 4. The migration, phase by phase
+
+The rule that makes this safe is the one §2.6 buys: **phases 0–4 must leave all three cartridge
+hashes unchanged.** Not "must not change behaviour" — hashes.
+
+## Baseline, as of `7de2272`
+
+| Cartridge               | Bytes   | sha256                                                             |
+| ----------------------- | ------- | ------------------------------------------------------------------ |
+| `snes/scoundrel.sfc`    | 262 144 | `ae5cb00a4f0d8f54c5156aab8d3fe6378ffc2eb9a88216840d8117e2de004dba` |
+| `gb/scoundrel.gb`       | 32 768  | `28a695bb4b97d2dfceec9cb78f3d4712bfc195f092ba40372bf2511a1d53fabb` |
+| `gamegear/scoundrel.gg` | 32 768  | `1af2676e08ea9b1304c1611bfe554d8b79b98a37d7f84ffd9da767d789e308ff` |
+
+Every phase below names which of these may move. A phase whose list says _none_ and whose hash moved
+is not finished, and the diff is the diagnosis.
+
+| Phase | Change                                           | Lines moved    | ROM hashes       | Cost  | Risk                                                    |
+| ----- | ------------------------------------------------ | -------------- | ---------------- | ----- | ------------------------------------------------------- |
+| 0     | Pin the ABI; no paths change                     | +1 file        | none             | hours | none — compile-time only                                |
+| 1     | The engine → `common/src/game`                   | 552 × 3 → ×1   | **none**         | hours | the container mount (§2.5)                              |
+| 2     | The rules suite + fixture runner → `common/test` | 2 084 × 3 → ×1 | none (host code) | hours | none                                                    |
+| 3     | The fixture oracle → `common/fixtures`           | 1 file         | none             | < 1 h | none — the checksum guards it                           |
+| 4     | One mutation gate                                | 1 path         | none             | < 1 h | none                                                    |
+| 5     | The 8-bit UI kernel, incl. the seed fix for `gb` | 632 × 2 → ×1   | **gb, gg move**  | days  | real: the renderer, so the emulator gates are the judge |
+| 6     | The art shape master                             | ~1 table       | art bytes only   | days  | measure first (06)                                      |
+
+## Phase 0 — pin the ABI, change no paths
+
+Add `common/src/game/scoundrel_abi.h` (§3.2) and `#include` it from each port's `game.h` **while the
+three copies still exist**. It publishes `SC_OFF_LIST` — the offsets the two handhelds type by hand —
+and asserts the `sizeof` facts in the **cartridge** builds: the handhelds under `__SDCC`
+(`gb_layout.h:200`, `gg_layout.h:150` already do this, so it is a move, not an experiment), the SNES
+under a `SC_TARGET` define its ROM build passes, which gives that port the layout check it does not
+have today (0 `_Static_assert` in `snes/src`).
+
+**Acceptance.**
+
+1. All three ROM builds compile with the asserts active, so the widths agree on 65816, sm83 and z80.
+2. **The asserts are shown to have teeth**: break one deliberately (`sizeof(game_state_t) == 76u`) and
+   each of the three ROM builds fails to compile; then revert. A check that has never been seen failing
+   is a claim, and the Game Gear port's art gate — 31 failures against the old bytes — is the standard.
+3. The host suites stay green, rules **153 580** and fixtures **878** in all three ports, which proves
+   the guards keep the host's 80-byte layout out of the asserts (§2.8).
+4. The Game Gear probe still prints 75 / 1 / 2 and the 14 offsets, the numbers `1af2676e…` printed.
+
+**Hashes.** None: a typedef assertion emits no code.
+
+**If an assert fires**, that is the finding of the phase, and it belongs in 06 — a real width
+mismatch between the toolchains is a fact to record, not to paper over.
+
+## Phase 1 — one engine, three builds
+
+`git mv` the eight engine files to `common/src/game/`; apply the edits in §3.5, including
+`snes/tools/snes.sh`'s mount. Delete `gb/tools/engine_sync.mjs`, `gamegear/tools/engine_sync.mjs` and
+the `sync-test` target.
+
+**Acceptance.**
+
+1. `sha256sum` of all three ROMs equals the baseline table. This is the phase: identical source text,
+   a deterministic toolchain, no `__FILE__` in ROM code (§2.6) — so a hash that moved means a real
+   change slipped in (a header edit, a basename collision, a lost `-I`).
+2. `make -C {snes,gb,gamegear}/test test` — rules **153 580** and fixtures **878** per port, unchanged;
+   the Game Gear UI suite **3 221**, the Game Boy's **481**, the SNES's **65 112**, unchanged.
+3. `npm run check` (typecheck, lint, prettier, 187 tests) green.
+4. The Game Gear's **21** emulator checks re-run and every number in `gamegear/README.md`'s table still
+   describes the cart: the map at 0 of 576 cells, SAT 0 of 192, CRAM 64/64, `flush_outside` 0,
+   `vblank_waits` = `frames`, the sums 4 555 + 409 = **4 964**.
+5. One mutation sweep on the shared engine: **159 mutants, 159 killed**.
+
+**Rollback.** One commit. The phase is a move plus path edits; reverting restores the copies.
+
+**Fallback, if widening the container mount is unwanted**: ship phases 1–4 for the two handhelds and
+keep the SNES copy, with a single sync test comparing `snes/src/game` against `common/src/game`. That
+is a strict improvement — 5 272 lines leave the two handhelds' trees (the repo net-shrinks by 2 636,
+since the SNES keeps its copy), and two of the three mutation sweeps go — and it leaves the SNES
+container untouched. The mount change is one line, and this is the phase to decide it.
+
+## Phase 2 — one suite, one runner
+
+Move `test_rules.c`, `fixtures.c`, `test.h` to `common/test/`; the three test Makefiles compile the
+shared file with the shared engine. No other file changes (the includes gain `../../common/…`).
+
+**Acceptance.** Check counts identical: **153 580** rules, **878** fixtures, per port. The suites are
+host-compiled, so no ROM is touched; the SNES suite runs in the container's `-w /src/snes/test`
+working directory from phase 1, so verify it there.
+
+## Phase 3 — the oracle's home
+
+`snes/fixtures/cases.txt` → `common/fixtures/cases.txt`; `gen_fixtures.mjs`'s output path and three
+`FIXTURES :=` lines follow.
+
+**Acceptance.** `node snes/tools/gen_fixtures.mjs` regenerates a file **byte-identical** to the moved
+one — the file's trailing checksum is the designed guard for exactly this claim. The three fixture
+runners print the same **878**.
+
+## Phase 4 — one mutation gate
+
+`mutants.tsv` → `common/tools/`, its file column naming the shared tree; the three gates' TSV path
+collapses to one, and the engine gate runs once.
+
+**Acceptance.** 159 mutants, 159 killed, 0 survived, 0 unapplied — the number every port has been
+reporting. Per-port UI mutant lists (renderer-specific) stay where they are; if a port has none, the
+gate reports that, and it is stated in the docs, not implied.
+
+**The saving, counted:** 159 mutant compiles per sweep instead of 477, and the gate a reviewer reads
+names one tree.
+
+## Phase 5 — the kernel, the only phase with real code movement
+
+Lift the 632 lines (census 1.2) into `common/src/uicore/`, with the per-port `uichw_*` header carrying
+the seven hardware operations. Move the handhelds' shared UI checks into `common/test/test_uicore.c`
+against a mocked `uichw_*`; each port keeps its `test_ui.c` for its own renderer.
+
+**This is where the seed defect dies for both carts.** The kernel's formatter is one
+`sb_uint(uint32_t)`; `gb`'s `(int16_t)shown_seed` (census 1.4) cannot be written in the kernel's API,
+and the shared suite pins `SEED 4294967295` for both ports. The Game Boy ROM's bytes move, and its
+title and end screens start printing an unsigned seed — a visible fix, not a side effect.
+
+**Acceptance, per cart, because the ROMs change:**
+
+- Game Gear, 21 checks: the map is the staged map (0 of 576 cells), SAT the staged table (0 of 192),
+  CRAM 64/64 with 17 colours, `flush_outside` 0 at the title, in the room, over 400 idle frames and
+  through a run to death, `vblank_waits` = `frames`, timing ≈0.250 ms, flash `checkOk` — and the
+  screenshots **looked at**, not only decoded. This port's history says why: a decoded
+  `SCOUNDREL / A CARD CRAWL / PRESS START` was a screen no human could read.
+- Game Boy: its own emulator gate, plus the new seed checks, plus a screenshot looked at.
+- Suites: the handhelds' UI check counts recorded before the move and reported after, with any change
+  explained line by line (moving a check to the shared suite is a stated change, not a loss).
+- The mutation gate: the kernel gets mutants of its own (a formatter, the view diff, a paint row), and
+  the count is stated as the gate measures it.
+
+**Rollback.** Two commits, kernel and suite: reverting restores two self-contained ports.
+
+## Phase 6 — the art shape master, measure before committing
+
+The Game Gear already imports the Game Boy's shape table (census 1.5); promoting it to
+`common/tools/art_shapes.py` is the same pattern, formalised. **The encoders and the art gates stay
+per port** — 2bpp chunky, 4bpp planar, 4bpp planar-with-sprites, and the gate that inverts the
+platform's layout and compares to the canvas. That is the planar lesson applied on purpose: the canvas
+is the shared third party, the layout is the platform's, and a single shared encoder is how the
+`SEED`-shaped bug reaches three cartridges at once.
+
+The SNES's art lineage is 16×16 with its own font bank (census 1.3, 5.7–10 % similarity). Whether its
+glyph shapes are the handhelds' shapes under a different scale is **unmeasured** (06); the phase is
+only worth doing if the overlap is real, and the measurement is a shape-for-shape comparison, not an
+impression.
+
+## Phase 7 — the record
+
+The docs' discipline is that a number is stated as the gate measured it. Every phase above changes
+counts the docs quote (the sync test disappears; the mutation count stays 159 and the sweeps drop from
+three to one; the shared suites get one home). The Game Gear port's history is the warning: the docs
+claimed **19** emulator checks, the manifest measured **18**, and the fixed cart measures **21**.
+Re-run, then write; and prettier wants a second pass over markdown tables.
+
+## The standing gates, for every phase
+
+```sh
+npm run check                                   # typecheck, lint, prettier, 187 tests
+make -C snes/test test                          # rules, SNES UI, fixtures
+make -C gb/test test                            # rules, GB UI, fixtures
+make -C gamegear/test test                      # rules, GG UI, fixtures, (sync until phase 1)
+./snes/tools/snes.sh mutation                   # 159 mutants (one shared sweep from phase 4)
+./gb/tools/gb.sh rom && ./gamegear/tools/gg.sh rom     # rebuild + each port's header step
+sha256sum snes/scoundrel.sfc gb/scoundrel.gb gamegear/scoundrel.gg   # vs the baseline table
+```
+
+Plus the per-cart emulator gates (the Game Gear's 21 checks in `gamegear/tools/gg_rom.mjs`, the Game
+Boy's manifest, the SNES's five luna manifests), because a shared library merges no measurement: each
+cartridge is measured on its own core.

@@ -175,6 +175,29 @@ A rule change is finished when all four sides are green: `npm test`, `make -C sn
 `make -C gb/test test`, `make -C gamegear/test test`, and the mutation gate — on all three engine
 copies — still killing every mutant.
 
+## Research: one library for three ports
+
+`research/common-library/` measures what the three cartridge ports duplicate and what they cannot
+share. Headline numbers, all re-runnable with `python3 research/common-library/census.py`: **11 files
+are byte-identical across all three ports — 5 272 redundant lines**, the engine's 552 and the rules
+suite's 2 084, kept in step by a sync test; **26 UI functions are byte-identical between the Game Boy
+and Game Gear (396 lines) and 9 more sit at ≥ 90 %**, so 632 lines of one screen model are written
+twice; the mutation gate runs **three times over one engine** (477 mutant compiles a sweep) on a list
+that is already shared by reference.
+
+- Shareable now, with no change of behaviour and verifiable by hash: the engine, `test_rules.c`,
+  `fixtures.c`, `test.h`, `mutants.tsv`, the fixture oracle. The three cartridge hashes
+  (`ae5cb00a…` `.sfc`, `28a695bb…` `.gb`, `1af2676e…` `.gg`) must not move — the toolchain is
+  deterministic and no ROM source embeds a path, so "nothing changed" is a hash, not a promise.
+- Shareable with a seam, for two ports of three: the 8-bit UI kernel. Its boundary is measured — the
+  seven UI functions below 70 % similarity are exactly the hardware ones.
+- Not shareable, measured: the renderers (the handheld shims share 3 names of 17; the SNES SDK's 45
+  names share none with them), the art formats and their encoders and gates, the frame boundary, CRT0
+  and linker pages, ROM headers, mocks, screenshot decoders, and each cartridge's own emulator gate.
+- The duplication's price is in the tree today: the seed printed signed on **both** handhelds, was
+  fixed on one, and is still in the other's shipped ROM
+  (`gb/src/ui/gb/screen.c:79,627,696`).
+
 # Web UI
 
 `npm run web` builds and serves the web frontend. The server prints a localhost url and the lan urls, so a phone on the same network plays it straight from the browser.
