@@ -26,6 +26,10 @@ CFLAGS ?= -std=c99 -Wall -Wextra -Werror -O1
 INCLUDES := -I.. -I../src/game -Imock
 ENGINE := ../src/game/cards.c ../src/game/deck.c ../src/game/game.c ../src/game/rng.c
 SCREENS := ../src/ui/gg/screen.c ../src/ui/gg/play.c
+# The tile set has one definition, in the cartridge too: art.h declares it, art.c defines it, because
+# a `static const` array in a header is a copy per translation unit and the SMS/GG address space has
+# no room for three copies of 8 192 bytes. See the note in tools/make_art.py.
+ART := ../assets/art.c
 HEADERS := $(wildcard ../src/game/*.h) $(wildcard ../src/ui/gg/*.h) $(wildcard ../assets/art.h)
 FIXTURES := ../../snes/fixtures/cases.txt
 OUT := ../../build
@@ -63,8 +67,8 @@ sync-test:
 $(OUT)/gg_rules_test: test_rules.c test.h $(ENGINE) $(HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) $(INCLUDES) test_rules.c $(ENGINE) -o $@
 
-$(OUT)/gg_ui_test: test_ui.c mock/gg_runtime.c mock/mock.h $(SCREENS) $(ENGINE) $(HEADERS) | $(OUT)
-	$(CC) $(CFLAGS) $(INCLUDES) test_ui.c mock/gg_runtime.c $(SCREENS) $(ENGINE) -o $@
+$(OUT)/gg_ui_test: test_ui.c mock/gg_runtime.c mock/mock.h $(SCREENS) $(ART) $(ENGINE) $(HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) $(INCLUDES) test_ui.c mock/gg_runtime.c $(SCREENS) $(ART) $(ENGINE) -o $@
 
 $(OUT)/gg_fixtures: fixtures.c test.h $(ENGINE) $(HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) $(INCLUDES) fixtures.c $(ENGINE) -o $@
