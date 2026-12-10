@@ -7,10 +7,10 @@
       "core": "gambatte",
       "source": "romdev disasm({target:'recompile', emit:'wasmcart', platform:'gb'}) of the Game Boy ROM of record; see research/wasm-emulators/README.md for the call and the verification run",
       "note": "A static recompile: every ROM byte is a compiled entry point, so the Game Boy runs inside the cart. Byte- and state-identical to the reference core.",
-      "romSha256": "28a695bb4b97d2dfceec9cb78f3d4712bfc195f092ba40372bf2511a1d53fabb",
+      "romSha256": "bd0f4c7b1a10297edfdfd7df15e05765b6020f750595fe6db9306e13804bb358",
       "romBytes": 32768,
-      "cartSha256": "2eb275813151f5e4c8f5f836a4f79c35e5a76cb88a5a7277b045d4d0a5452d98",
-      "cartBytes": 1867995,
+      "cartSha256": "734bfb5923d34e452a80c66e2532d96c09e53006e04bc402ae79d035e0bdb4fa",
+      "cartBytes": 1866015,
       "abiVersion": 4,
       "imports": 0,
       "exports": 24,
@@ -29,7 +29,7 @@
       "audioSamples": 687194768972,
       "frameSha256": "f04f2d8ec3abeac94cd34ad62b9dda770266aa0d77a64df3962a6f1550326fe6",
       "sound": {
-        "stereoFrames": 136176,
+        "stereoFrames": 136177,
         "firstSoundFrame": 1,
         "framesWriting": 247,
         "peakSample": 0
@@ -87,8 +87,8 @@
       "label": "Game Boy",
       "file": "web/emulators/gb.wasm",
       "url": "emulators/gb.wasm",
-      "bytes": 1867995,
-      "sha256": "2eb275813151f5e4c8f5f836a4f79c35e5a76cb88a5a7277b045d4d0a5452d98",
+      "bytes": 1866015,
+      "sha256": "734bfb5923d34e452a80c66e2532d96c09e53006e04bc402ae79d035e0bdb4fa",
       "screen": {
         "width": 160,
         "height": 144
