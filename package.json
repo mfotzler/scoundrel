@@ -19,6 +19,8 @@
     "play": "tsc -p tsconfig.json && node dist/ui/cli/index.js",
     "web": "tsc -p tsconfig.json && node scripts/serve-web.mjs",
     "dev": "node scripts/serve-web.mjs & tsc -p tsconfig.json --watch",
+    "emulators:build": "node scripts/build-emulators.mjs",
+    "emulators:check": "node scripts/emulator-carts.mjs --check",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "devDependencies": {

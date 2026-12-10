@@ -27,14 +27,20 @@
       "trappedAt": 0,
       "firstOutputFrame": 1,
       "audioSamples": 687194768972,
-      "frameSha256": "f04f2d8ec3abeac94cd34ad62b9dda770266aa0d77a64df3962a6f1550326fe6"
+      "frameSha256": "f04f2d8ec3abeac94cd34ad62b9dda770266aa0d77a64df3962a6f1550326fe6",
+      "sound": {
+        "stereoFrames": 136176,
+        "firstSoundFrame": 1,
+        "framesWriting": 247,
+        "peakSample": 0
+      }
     },
     {
       "port": "gamegear",
       "label": "Game Gear",
       "rom": "gamegear/scoundrel.gg",
       "core": "genesis_plus_gx",
-      "source": "romdev disasm({target:'recompile', emit:'wasmcart', platform:'genesis'}) of the Game Gear ROM of record; see research/wasm-emulators/README.md for the call and the verification run",
+      "source": "romdev disasm({target:'recompile', emit:'wasmcart', platform:'gg'}) of the Game Gear ROM of record; see research/wasm-emulators/README.md for the call and the verification run",
       "note": "The same cart works for Master System and Genesis layouts. Pixels match the reference core at every sampled frame; the core exposes no state fields to compare.",
       "romSha256": "1af2676e08ea9b1304c1611bfe554d8b79b98a37d7f84ffd9da767d789e308ff",
       "romBytes": 32768,
@@ -56,7 +62,23 @@
       "trappedAt": 0,
       "firstOutputFrame": 20,
       "audioSamples": 923417969888,
-      "frameSha256": "7c3bae6d424daf2d038b5aef2ecd89ad50cdd2d53c220f8aebbfbc8d4aa81315"
+      "frameSha256": "7c3bae6d424daf2d038b5aef2ecd89ad50cdd2d53c220f8aebbfbc8d4aa81315",
+      "sound": {
+        "stereoFrames": 182515,
+        "firstSoundFrame": 1,
+        "framesWriting": 248,
+        "peakSample": 0
+      }
+    },
+    {
+      "port": "snes",
+      "label": "SNES",
+      "rom": "snes/scoundrel.sfc",
+      "core": "snes9x",
+      "source": "romdev disasm({target:'recompile', emit:'wasmcart', platform:'snes'}) of the SNES ROM of record; see research/wasm-emulators/README.md for the call and the verification run",
+      "note": "Authored, never measured: this repository commits no .sfc, and the ROM comes from the PVSnesLib container the deploy workflow runs. The measured fields arrive with the first deploy that built the cart, and until they do this port is not in \"served\" and the menu does not offer it.",
+      "romSha256": "ae5cb00a4f0d8f54c5156aab8d3fe6378ffc2eb9a88216840d8117e2de004dba",
+      "romBytes": 262144
     }
   ],
   "served": [
@@ -64,25 +86,29 @@
       "port": "gb",
       "label": "Game Boy",
       "file": "web/emulators/gb.wasm",
+      "url": "emulators/gb.wasm",
       "bytes": 1867995,
       "sha256": "2eb275813151f5e4c8f5f836a4f79c35e5a76cb88a5a7277b045d4d0a5452d98",
       "screen": {
         "width": 160,
         "height": 144
       },
-      "audioSampleRate": 32768
+      "audioSampleRate": 32768,
+      "hasAudio": false
     },
     {
       "port": "gamegear",
       "label": "Game Gear",
       "file": "web/emulators/gamegear.wasm",
+      "url": "emulators/gamegear.wasm",
       "bytes": 4614274,
       "sha256": "473295b3465d1d53bf80c43b7ec537e33ecc09f80baa12e7fb59b4ac3f8ecd62",
       "screen": {
         "width": 256,
         "height": 192
       },
-      "audioSampleRate": 44100
+      "audioSampleRate": 44100,
+      "hasAudio": false
     }
   ]
 }
