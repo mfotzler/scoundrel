@@ -103,6 +103,7 @@
       <div class="controls">
         <button type="button" id="avoid" class="big">Avoid room</button>
       </div>
+      <canvas class="emulator-frame" id="emulator-frame" aria-label="A cartridge's screen"></canvas>
       <ul class="log" id="log" aria-live="polite"></ul>
     </main>
 
@@ -110,6 +111,7 @@
       <button type="button" id="new-game" class="big primary">New game</button>
       <button type="button" id="rules" class="big">Rules</button>
       <button type="button" id="scores" class="big">Leaderboard</button>
+      <button type="button" id="emulator" class="big">Console ports</button>
     </nav>
 
     <dialog id="over" aria-label="Game over">
@@ -139,6 +141,15 @@
       <div class="dialog-actions">
         <button type="button" id="leaderboard-clear" class="big">Clear</button>
         <button type="button" id="leaderboard-close" class="big">Close</button>
+      </div>
+    </dialog>
+
+    <dialog id="emulator-dialog" aria-label="Console ports">
+      <h2>Play a console port</h2>
+      <p class="note" id="emulator-note"></p>
+      <div class="stack" id="emulator-options"></div>
+      <div class="dialog-actions">
+        <button type="button" id="emulator-cancel" class="big">Cancel</button>
       </div>
     </dialog>
   </body>

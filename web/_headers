@@ -1,0 +1,9 @@
+# GitHub Pages reads this file and applies the headers below. The emulator carts are
+# WebAssembly, and a browser only stream-compiles a module the server named as one:
+# without `application/wasm` the fetch has to be buffered and decoded instead, and
+# `WebAssembly.compileStreaming` refuses the response.
+#
+# Same content type as `scripts/serve-web.mjs` sends in development, so the two ways this
+# site is served agree. Path patterns are Pages' own: a leading slash, `*` for any name.
+/emulators/*.wasm
+  Content-Type: application/wasm

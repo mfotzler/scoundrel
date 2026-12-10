@@ -25,7 +25,14 @@ const CORE = [
   'dist/ui/web/messages.js',
   'dist/ui/web/leaderboard.js',
   'dist/ui/web/save.js',
+  'dist/ui/emulator/host.js',
+  'dist/ui/emulator/pads.js',
+  'emulators/manifest.json',
 ];
+
+// The carts themselves are not here on purpose: a deploy without them would fail
+// the install and take the whole offline copy with it. They are megabytes of
+// Web Assembly the fetch handler caches the first time a player loads one.
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.addAll(CORE)));

@@ -34,6 +34,8 @@ import {
 } from './leaderboard.js';
 import { dropSavedRun, readSavedRun, saveRun } from './save.js';
 import { applyTheme, readTheme, toggleTheme, themeLabel } from './theme.js';
+import { openCart } from '../emulator/host.js';
+import { KEYS_HINT, Pads } from '../emulator/pads.js';
 
 /** The seed the shuffle is dealt with stays under 32 bits, the size of its generator. */
 const RANDOM_SEED_LIMIT = 2 ** 31;
@@ -82,10 +84,18 @@ const dom = {
   leaderboardDialog: require('leaderboard') as HTMLDialogElement,
   leaderboardClear: require('leaderboard-clear') as HTMLButtonElement,
   leaderboardClose: require('leaderboard-close') as HTMLButtonElement,
+  emulator: require('emulator') as HTMLButtonElement,
+  emulatorDialog: require('emulator-dialog') as HTMLDialogElement,
+  emulatorNote: require('emulator-note'),
+  emulatorOptions: require('emulator-options'),
+  emulatorCancel: require('emulator-cancel') as HTMLButtonElement,
+  emulatorFrame: require('emulator-frame') as HTMLCanvasElement,
 };
 
 let game: Game | undefined;
 let roomsCleared = 0;
+/** A cartridge the page is running: its label, and how to stop its loop. */
+let playing: { label: string; stop: () => void } | undefined;
 
 /** Shows lines in the log, oldest first, newest on top, oldest dropped off. */
 const say = (lines: readonly string[]): void => {
@@ -330,6 +340,156 @@ dom.overNewGame.addEventListener('click', () => {
 });
 dom.overScores.addEventListener('click', openLeaderboardDialog);
 dom.overBack.addEventListener('click', () => dom.over.close());
+
+/** A console port the site actually serves. `web/emulators/manifest.json` is the only
+ * source: the page never offers a cart that was not built and measured, and it learns
+ * the label, the path and the size from that file rather than hard-coding a number
+ * it would be stale the moment the cart is rebuilt. */
+type ServedPort = { port: string; label: string; url: string; bytes: number };
+
+const isServedPort = (value: unknown): value is ServedPort =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as { url?: unknown }).url === 'string' &&
+  typeof (value as { label?: unknown }).label === 'string' &&
+  typeof (value as { bytes?: unknown }).bytes === 'number';
+
+const readPorts = async (): Promise<ServedPort[]> => {
+  try {
+    const response = await fetch('emulators/manifest.json');
+    if (!response.ok) {
+      return [];
+    }
+    const manifest = JSON.parse(await response.text()) as { served?: unknown[] };
+    return (manifest.served ?? []).filter(isServedPort);
+  } catch {
+    return [];
+  }
+};
+
+const formatBytes = (bytes: number): string =>
+  bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    : `${Math.round(bytes / 1024)} KB`;
+
+const putCartridgeAway = (): void => {
+  const current = playing;
+  if (current === undefined) {
+    return;
+  }
+  current.stop();
+  playing = undefined;
+  document.body.classList.remove('emulator');
+  say([`${current.label}: the cartridge is put away, the web game is where you left it.`]);
+};
+
+/** Runs a cartridge. The page supplies only a clock, a keyboard and a canvas: every
+ * rule, every pixel and every sound is the ROM's own. The frame is copied as the
+ * cart drew it, border and all, which for the Game Gear means the 8 pixels of black
+ * its frame carries — see `contentBox` in the manifest. */
+const playCartridge = (port: ServedPort): void => {
+  void fetch(port.url)
+    .then((response) =>
+      response.ok
+        ? response.arrayBuffer()
+        : Promise.reject(new Error(`the cart is not on this device (HTTP ${response.status})`)),
+    )
+    .then((bytes) => openCart(bytes))
+    .then((cart) => {
+      dom.emulatorFrame.width = cart.width;
+      dom.emulatorFrame.height = cart.height;
+      const surface = dom.emulatorFrame.getContext('2d');
+      if (surface === null) {
+        throw new Error('no 2d canvas to draw the frame on');
+      }
+      cart.init();
+      const pads = new Pads();
+      let stopped = false;
+      let frame = 0;
+      let last = 0;
+      const step = (now: number): void => {
+        if (stopped) {
+          return;
+        }
+        frame += 1;
+        cart.writeTime(frame, now, last === 0 ? 1000 / 60 : now - last);
+        last = now;
+        cart.press(pads.bits());
+        cart.render();
+        const image = surface.createImageData(cart.width, cart.height);
+        image.data.set(cart.pixels());
+        surface.putImageData(image, 0, 0);
+        window.requestAnimationFrame(step);
+      };
+      const press = (event: KeyboardEvent): void => {
+        if (event.key === 'Escape') {
+          putCartridgeAway();
+          return;
+        }
+        pads.press(event.key);
+      };
+      const lift = (event: KeyboardEvent): void => {
+        pads.release(event.key);
+      };
+      window.addEventListener('keydown', press);
+      window.addEventListener('keyup', lift);
+      window.requestAnimationFrame(step);
+      playing = {
+        label: port.label,
+        stop: () => {
+          stopped = true;
+          window.removeEventListener('keydown', press);
+          window.removeEventListener('keyup', lift);
+        },
+      };
+      document.body.classList.add('emulator');
+      say([
+        `${port.label}: a ${formatBytes(port.bytes)} cartridge is running.`,
+        KEYS_HINT,
+        'The menu button again, or Escape, puts the cartridge away.',
+      ]);
+    })
+    .catch((error: unknown) => {
+      say([
+        `${port.label}: cannot run here (${error instanceof Error ? error.message : 'no reason given'}).`,
+      ]);
+    });
+};
+
+/** Which cartridge: asked as a question the page already knows how to ask, one
+ * button per option, only the options the manifest lists. */
+const openCartridgePicker = (): void => {
+  void readPorts().then((ports) => {
+    if (ports.length === 0) {
+      say(['No cartridge is on this device: this site was built without them.']);
+      return;
+    }
+    dom.emulatorOptions.textContent = '';
+    for (const port of ports) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'big';
+      button.textContent = `${port.label} (${formatBytes(port.bytes)})`;
+      button.addEventListener('click', () => {
+        dom.emulatorDialog.close();
+        playCartridge(port);
+      });
+      dom.emulatorOptions.append(button);
+    }
+    dom.emulatorNote.textContent =
+      'The port plays the same game on its own silicon, inside an emulator compiled for the browser. Nothing is translated: what you see is the frame the hardware would show.';
+    dom.emulatorDialog.showModal();
+  });
+};
+
+dom.emulator.addEventListener('click', () => {
+  if (playing !== undefined) {
+    putCartridgeAway();
+    return;
+  }
+  openCartridgePicker();
+});
+dom.emulatorCancel.addEventListener('click', () => dom.emulatorDialog.close());
 
 const boot = (): void => {
   // Apply the stored theme (dark or light) to the document body.

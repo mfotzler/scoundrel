@@ -313,6 +313,28 @@ main {
   gap: 10px;
 }
 
+/* A cartridge on screen: the frame the cart drew takes the room the cards had,
+ * and the web game's own panels step aside. Its log stays put, because a port
+ * reports what it is doing in the same lines the web game does. The frame is
+ * shown as the hardware would, borders and all, and scaled up in whole pixels.
+ */
+.emulator-frame {
+  display: none;
+  width: min(100%, 32rem);
+  align-self: center;
+  background: #000;
+  border: 1px solid var(--line);
+  image-rendering: pixelated;
+}
+
+body.emulator .emulator-frame {
+  display: block;
+}
+
+body.emulator :is(header, .room, .engaged, .controls) {
+  display: none;
+}
+
 .big {
   flex: 1;
   min-height: 52px;
