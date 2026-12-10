@@ -72,6 +72,14 @@ jobs:
       - name: Check the carts a browser would load
         run: npm run emulators:check
 
+      # The step above checks the bytes. What those bytes answer is a separate claim:
+      # which pad bit a key stands for on each port, measured on those same carts by
+      # scripts/pad_probe.mjs against the record in it. This runs after the cart build
+      # because it drives the carts, and after `npm run build` because the host it
+      # drives is the page's own.
+      - name: Check what each key does on each cart
+        run: npm run emulators:pads
+
       - name: Assemble the site
         run: |
           mkdir _site

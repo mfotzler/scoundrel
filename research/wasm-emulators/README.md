@@ -97,7 +97,7 @@ is then mechanical:
 | `frameSha256`                   | behaviour changed — the game the browser would run is a different game |
 
 The GB and GG cart hashes below are therefore both the ones CI will reproduce
-(`emulator:carts --check` is what says so).
+(`node scripts/emulator-carts.mjs --check` is what says so).
 
 ## Proof the emulated port is the port
 
@@ -119,6 +119,66 @@ Verified against the reference core with `frame({op:'verifyRecompile', auto:true
 The manifest carries those hashes as pins, and `--check` is the acceptance test: it
 fails when a cart no longer matches them, when it needs an import, when it asks for a
 GPU, or when it draws nothing in 600 frames.
+
+## One page, two different pads
+
+A mask is 12 bits and the same 12 bits go into both carts, so the tempting design is one
+key table. Measured, it is wrong: **the two face bits are the opposite way round on the
+two cores**, and one bit the Game Boy answers is one the Game Gear does not have.
+
+`scripts/pad_probe.mjs` is the measurement. It drives the two carts through the page's own
+host (`openCart` in `src/ui/emulator/host.ts`, so `npm run build` first), never through a
+core romdev loads, because the question is what a player of this page does. Each run presses
+START at the title, plays to frame 120, and holds one bit for three frames at frame 90;
+the control is the identical run with no bit held. Both runs re-instantiate the cart, so
+they are at the same frame of the same room — the only comparison that can work, since
+the screen animates itself (the cursor blinks, the cards deal over several frames). What is
+read is the count of RGBA bytes that differ, grouped by screen row. On 2026-12-09, against
+`web/emulators/gb.wasm` `734bfb59…` (1 866 015 B) and `web/emulators/gamegear.wasm`
+`473295b3…` (4 614 274 B):
+
+| bit          | Game Boy                                                                                                         | Game Gear                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `1 << 0`     | its B: avoids. 829 bytes at rows 16..22, 48..54, 56..71, 96..102, 104..110; the card prints `THE ROOM WINS FAST` | its B1: engages. 1 496 bytes at rows 24..30, 64..103, 112..118, 120..126, 128..134; `ENGAGED: 5H 7S HITS YOU FOR 3`, health 20/20 → 17/20 |
+| `1 << 1`     | its A: engages. 1 272 bytes at rows 0..6, 40..79, 88..94, 96..102, 104..110                                      | its B2: avoids. 1 061 bytes at rows 40..46, 72..78, 80..95, 120..126, 128..134                                                            |
+| `1 << 6`     | START: deals a game at the title; held mid-room it moves 0 bytes                                                 | same                                                                                                                                      |
+| `1 << 7`     | its SELECT: 230 bytes at rows 80..86, printing `FIGHT WITH WEAPON`                                               | **0 bytes** — no row of the frame moves                                                                                                   |
+| `1 << 8`     | the cursor box: 224 bytes at rows 40..47 and 72..79                                                              | its weapon switch: 228 bytes at rows 104..110                                                                                             |
+| `1 << 9`     | the cursor box: 224 bytes, as `1 << 8`                                                                           | **0 bytes**                                                                                                                               |
+| `1 << 10/11` | the cursor box: 224 bytes                                                                                        | the cursor box: 224 bytes at rows 65..72 and 97..104                                                                                      |
+
+The Game Boy's four arrows are byte-for-byte the same because its `handle_input` reads
+UP with LEFT and DOWN with RIGHT; the Game Gear reads only LEFT and RIGHT, so only
+those two move its cursor, UP is its weapon switch (`gamegear/src/ui/gg/play.c` reads
+`PAD_UP`) and DOWN is dead. The Game Gear's rows sit about 24 px lower because its
+layout does. Nothing in a header predicts any of this — `wasmcart.h` names bit 0
+`WC_BTN_A`, `gb/gb_shim.h` names A `0x01`, and `gamegear/src/ui/gg/gg_shim.h` names
+B1 `0x10` — each core re-maps the mask into its own device's button order, and those
+orders differ. So `src/ui/emulator/pads.ts` holds one table per port, and the key hint
+the page shows is per-port too: `z` engages on one cartridge and avoids on the other,
+and a line promising SELECT to a Game Gear player promises a button that hardware has
+not got. The wording comes from the cartridges' own help rows (`gb/src/ui/gb/screen.c:575`
+`A ENGAGE  B AVOID`, `SEL WEAPON`; `gamegear/src/ui/gg/screen.c:631` `B1 ENGAGE  B2
+AVOID`, `UP WEAPON`), the only names for those actions both the screen and the page
+use.
+
+The Game Boy's SELECT has no key beside the letter row that a real keyboard has free,
+so it is bound to **right Shift** and the hint says "right Shift" rather than "Shift":
+`KeyboardEvent.key` spells both Shifts `Shift`, so `padKey` takes the side from
+`code`/`location` and answers a left Shift as a name no port binds. A Shift the browser
+will not say the side of (a phone's on-screen keyboard has one) is accepted, since
+refusing it would make the weapon toggle unreachable on the devices with no other way
+to reach it.
+
+What this did **not** measure: any sound (see the section below), the SNES port (no
+cart pinned, so nothing about its face buttons is asserted — `bitFor('snes', …)` falls
+back to the unmeasured table), and the browser's own key events, which are unit-tested
+against `padKey` rather than driven in a browser. `node scripts/pad_probe.mjs --check` is the gate: it fails when a bit moves a different part
+of the screen than the record in that file says, when a served cart has no record at all, or
+when the cart on disk is not the bytes `web/emulators/manifest.json` pins — so the table cannot
+drift away from the artifact it measured quietly. The frame counts (`START_AT`, `HOLD_AT`,
+`TOTAL`) are part of the measurement, not tuning: the seed is the LCG's state at the frame
+START lands on, so a different count is a different room and different numbers.
 
 ## What the browser cannot do yet: sound
 
@@ -224,10 +284,13 @@ would turn it into one.
 (above), then runs `node scripts/build-emulators.mjs` before assembling `_site`, so Pages
 gets `web/emulators/*.wasm` built from the same ROM of record the ports test, using the
 `romdevtools` the root `package.json` devDependencies pin — no `npx` and no network toolchain
-in the runner beyond the npm install it already does. `npm run check` includes
-`emulator:carts` (`--check`), the gate that says what CI produced matches what this document
-measured. Nothing in the repo carries an emulator: the carts are generated, gitignored, and
-the manifest is the only committed artifact.
+in the runner beyond the npm install it already does. `npm run emulators:check` (which is
+`node scripts/emulator-carts.mjs --check`) is the gate that says what CI produced matches what
+this document measured, and `node scripts/pad_probe.mjs --check` runs after it in the same
+workflow: the cart pins above are bytes, the pad table is behaviour, and each has its own
+check. Neither is part of `npm run check`, which is the TypeScript suite: both need built
+carts, which that suite does not build. Nothing in the repo carries an emulator: the carts
+are generated, gitignored, and the manifest is the only committed artifact.
 
 The gate distinguishes the states the table above lists, because a machine that has not
 built every port is normal: the pass line is `CHECK OK: 2 cart(s) …`, and a cart with no
@@ -250,7 +313,7 @@ $ node --input-type=module -e '
     const cart = await openCart(buf);
     cart.init();
     for (let f = 0; f < 300; f++) {          // START, then move the cursor
-      cart.press(f < 3 ? bitFor("enter") : f > 40 && f % 3 ? bitFor("arrowright") : 0);
+      cart.press(f < 3 ? bitFor(e.port, "enter") : f > 40 && f % 3 ? bitFor(e.port, "arrowright") : 0);
       cart.writeTime(f, f * 16.67, 16.67);
       cart.render();
     }
@@ -260,13 +323,18 @@ $ node --input-type=module -e '
     console.log(e.port, e.url, buf.byteLength + "B", "sha256match=" + ok,
       `${cart.width}x${cart.height}`, "litPixels=" + lit);
   }'
-gb emulators/gb.wasm 1867995B sha256match=true 160x144 litPixels=19711
+gb emulators/gb.wasm 1866015B sha256match=true 160x144 litPixels=19711
 gamegear emulators/gamegear.wasm 4614274B sha256match=true 256x192 litPixels=41119
 ```
 
 That is the URL the page fetches, the bytes the page gets, the host the page ships, and the
 frame count `--check` measures — the same numbers, so nothing about this feature is taken on
-trust. One thing the served layout does need: the server has to name the bytes WebAssembly.
+trust. The snippet takes the port id from the manifest itself (`bitFor(e.port, …)`), the
+same per-port lookup the page now does. Re-run on 2026-12-09 after that change: both
+`litPixels` counts and both `sha256match=true` reproduce exactly, and the byte counts are
+those of the carts now on disk — the Game Boy's is 1 980 B smaller than this block first
+pasted (1 867 995 B, an earlier build); why it shrank is not measured here. One thing the
+served layout does need: the server has to name the bytes WebAssembly.
 Measured on the development server:
 
 ```console

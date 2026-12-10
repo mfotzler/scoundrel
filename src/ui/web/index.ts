@@ -35,7 +35,7 @@ import {
 import { dropSavedRun, readSavedRun, saveRun } from './save.js';
 import { applyTheme, readTheme, toggleTheme, themeLabel } from './theme.js';
 import { openCart } from '../emulator/host.js';
-import { KEYS_HINT, Pads } from '../emulator/pads.js';
+import { keysHint, padKey, Pads } from '../emulator/pads.js';
 
 /** The seed the shuffle is dealt with stays under 32 bits, the size of its generator. */
 const RANDOM_SEED_LIMIT = 2 ** 31;
@@ -403,7 +403,7 @@ const playCartridge = (port: ServedPort): void => {
         throw new Error('no 2d canvas to draw the frame on');
       }
       cart.init();
-      const pads = new Pads();
+      const pads = new Pads(port.port);
       let stopped = false;
       let frame = 0;
       let last = 0;
@@ -426,10 +426,10 @@ const playCartridge = (port: ServedPort): void => {
           putCartridgeAway();
           return;
         }
-        pads.press(event.key);
+        pads.press(padKey(event));
       };
       const lift = (event: KeyboardEvent): void => {
-        pads.release(event.key);
+        pads.release(padKey(event));
       };
       window.addEventListener('keydown', press);
       window.addEventListener('keyup', lift);
@@ -445,7 +445,7 @@ const playCartridge = (port: ServedPort): void => {
       document.body.classList.add('emulator');
       say([
         `${port.label}: a ${formatBytes(port.bytes)} cartridge is running.`,
-        KEYS_HINT,
+        keysHint(port.port),
         'The menu button again, or Escape, puts the cartridge away.',
       ]);
     })
