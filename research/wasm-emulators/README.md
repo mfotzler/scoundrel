@@ -13,11 +13,14 @@ declared in the manifest as a stub awaiting its first pin: its C compiles only u
 measured reason is below), so the deploy workflow builds that ROM in the port's own
 container and the gate measures the cart there.
 
-Every number below came from `scripts/emulator-carts.mjs`, which is the re-runnable
-measurement and the gate: `node scripts/emulator-carts.mjs --check`. The bytes themselves
-are produced by `scripts/build-emulators.mjs`, so they live in no commit; the manifest
-next to them (`web/emulators/manifest.json`) is what the page reads to learn which
-carts exist.
+Every number below about a cart's bytes came from `scripts/emulator-carts.mjs`, which is
+the re-runnable measurement and the gate: `node scripts/emulator-carts.mjs --check`. The
+bytes themselves are produced by `scripts/build-emulators.mjs`, so they live in no commit;
+the manifest next to them (`web/emulators/manifest.json`) is what the page reads to learn
+which carts exist. A section that measures something other than a cart's bytes names the
+command that measured it — `scripts/pad_probe.mjs` for what a button bit does to a frame,
+`tests/web-scale.test.ts` for the scale a room takes — and that is the rule this document
+is written under: a number with no command is not a measurement.
 
 ---
 
@@ -179,6 +182,131 @@ when the cart on disk is not the bytes `web/emulators/manifest.json` pins — so
 drift away from the artifact it measured quietly. The frame counts (`START_AT`, `HOLD_AT`,
 `TOTAL`) are part of the measurement, not tuning: the seed is the LCG's state at the frame
 START lands on, so a different count is a different room and different numbers.
+
+## The frame a browser draws is sized for the screen
+
+A page that shows a 160x144 frame 512 CSS px wide is showing it at 3.2x, and
+`image-rendering: pixelated` cannot split a pixel: some cart pixels come out 3 CSS
+px wide and some 4. `git show 886bb40:web/styles.css` is the artifact for that —
+`.emulator-frame` set a width and no height, and a canvas element has an intrinsic
+size from its bitmap, so a width with no height keeps the frame's ratio and the
+width was the only ceiling: `min(100%, 32rem)` is 512 px for both served frames,
+3.2x for the Game Boy's 160x144 and 2x for the Game Gear's 256x192, and inside
+`main` (46rem less 12px of padding on each side, 712 px of content) nothing
+wider was reachable however large the display was. "Too small on a desktop" and
+"not a whole number of pixels" are the same rule, so the fix is the same rule:
+the scale is a number the page decides, and it is always whole.
+
+- `src/ui/web/scale.ts` is the arithmetic and the storage. The default is `fit`:
+  the largest whole multiple the room takes. A size the player asks for is kept
+  under `scoundrel.scale.v1`, versioned like the save's and the leaderboard's,
+  and read back as `fit` unless it is a whole number between 1 and `MAX_SCALE`.
+- `roomLeft` in `src/ui/web/index.ts` measures the room from the live page: `main`'s
+  padding and the gap between its children, the log's own height — a port writes
+  its lines there, so a frame that filled the screen would push them off it —
+  and the sticky menu bar, which is how the player reaches the button that puts
+  a cartridge away. Width is the viewport, and nothing is subtracted from it,
+  because `body.emulator .emulator-frame` lets a frame out of the 46rem column
+  up to `100vw` and the column is centred, so a wider frame overflows it
+  symmetrically and stays on the page. The frame's own box is never read: it is
+  what these numbers decide, so reading it would let the page shrink the room
+  towards nothing, frame by frame.
+- `applyFrameSize` writes `--frame-w`/`--frame-h`, each a whole multiple of the
+  pixels the cart reported (`cart.width`, `cart.height` — not the manifest's
+  `screen` numbers), and the stylesheet only reads them:
+  `min(100vw, var(--frame-w, 32rem))`. The `32rem` is the fallback for a page
+  whose script did not run, and it is the number the old rule made the ceiling.
+- While a cartridge runs, `-` walks the frame down one multiple, `=` walks it up,
+  `0` hands the size back to the screen; those three are bound for no cartridge
+  on either port, which the test checks against `bitFor` and `boundKeys`, because
+  a key that were both would send a button bit to the cart every time the player
+  resized the frame. A held key repeats, and only the first repeat is answered —
+  the pads take a repeat as one press of a button by design, so that guard
+  exists only here. `MAX_SCALE = 6` is a ceiling the page imposes on itself, not
+  a measurement: it stops a 160x144 frame running past 960x864 on a large display.
+- The page says what it drew: `Frame: 5x (800x720 px): the largest this screen
+takes.` and, when the player asked for more than the room takes,
+  `Frame: 5x (800x720 px): the most this screen takes, you asked for 6x.` That
+  sentence is part of the room itself — its height is one of the numbers
+  `roomLeft` measures — so the page puts a line in the log first, measures the
+  room with it there, and fills the line in from the same measurement that sizes
+  the frame: one call answers both, so the numbers a player reads cannot describe
+  a page other than the one they are looking at. Resizing the window re-measures
+  and rewrites that same line, rather than adding one per `resize` event, and
+  writing it at the title screen is what tells a first-time player that the frame
+  is as large as this screen takes and which keys change it.
+
+The arithmetic can be asked directly about a room. The compiled module, given the frames
+the on-disk manifest describes — 160x144 for gb, 256x192 for gamegear — and three named
+rooms:
+
+```console
+$ node --input-type=module -e '
+  const { sizeLine } = await import("./dist/ui/web/scale.js");
+  const { readFile } = await import("node:fs/promises");
+  const m = JSON.parse(await readFile("web/emulators/manifest.json", "utf8"));
+  const rooms = {
+    "366x520": { width: 366, height: 520 },
+    "1416x800": { width: 1416, height: 800 },
+    "776x476": { width: 776, height: 476 },
+  };
+  for (const e of m.served) {
+    const frame = { width: e.screen.width, height: e.screen.height };
+    for (const [name, room] of Object.entries(rooms)) {
+      console.log(e.port, name, sizeLine(frame, room, "fit"));
+    }
+  }'
+gb 366x520 2x (320x288 px): the largest this screen takes
+gb 1416x800 5x (800x720 px): the largest this screen takes
+gb 776x476 3x (480x432 px): the largest this screen takes
+gamegear 366x520 1x (256x192 px): the largest this screen takes
+gamegear 1416x800 4x (1024x768 px): the largest this screen takes
+gamegear 776x476 2x (512x384 px): the largest this screen takes
+```
+
+and `tests/web-scale.test.ts` asserts those same answers, reads its frame sizes out of
+that manifest rather than writing them here — the test fails if the manifest ever names
+another frame — and sweeps a grid of rooms from 120x100 to 2400x1400, stepping 47 and
+53, checking every answer is whole, at least 1x, never above the ceiling, and when it
+is above 1x actually fits the room it was chosen for. Measured 2026-12-10:
+
+| room                                           | Game Boy 160x144 | Game Gear 256x192                                                             |
+| ---------------------------------------------- | ---------------- | ----------------------------------------------------------------------------- |
+| 366x520 (a 390-wide phone's content width)     | 2x, 320x288      | 1x, 256x192 — no second copy of 256 fits across 366                           |
+| 776x476                                        | 3x, 480x432      | 2x, 512x384                                                                   |
+| 1416x800 (a 1440-wide desktop's content width) | 5x, 800x720      | 4x, 1024x768 — height is what binds both                                      |
+| 120x90                                         | 1x               | 1x — a frame too big for the room is drawn too big, rather than at a fraction |
+| 3000x2000                                      | 6x, the ceiling  | 6x, the ceiling                                                               |
+
+The three widths are viewports less `main`'s gutters — 366 is 390 (a phone) less 12px
+of padding on each side, 1416 is 1440, 776 is 800 — derived from the
+`padding: 12px 12px 16px` rule in `web/styles.css`; the test asserts that rule is still
+spelled that way, so the derivation stops being true rather than going quiet if the
+page's gutters move. The heights are not derived from anything: 520, 800 and 476 are
+numbers the test and this command were given, standing in for what a viewport would
+leave after the log and the menu bar, which only a running page can measure.
+
+What this did **not** measure: no display and no live page. This repo has no browser
+or DOM harness — its devDependencies name no jsdom, no puppeteer, no playwright —
+so `roomLeft` has never run against a real `getComputedStyle`, and the sentence "the
+served page would draw 5x at 1440x900" rests on this module plus a reading of
+`web/styles.css` and the paragraph above, not on a render. Whether the pixels arrive
+square at a `devicePixelRatio` above 1 is unmeasured too — a DPR of 1.5 turns one cart
+pixel into one and a half device pixels, which `image-rendering` cannot help, and
+nothing here reads that ratio. And nothing here measured sound, which the next
+section says the browser does not have at all.
+
+The gate is `tests/web-scale.test.ts`, which runs inside `npm run check`: 236
+Vitest tests in 15 files, 21 of them this file, measured 2026-12-10. Each part of
+the change was reversed and the gate run again, which is how it is known to have
+teeth: `width: min(100%, 32rem)` restored → 1 test fails; the `body.emulator`
+width rule deleted → 1; `readScale` answering `1` where no size is stored → 2;
+the ceiling dropped from `largestFitting` → 2; `'=': 'larger'` removed from
+`sizeKeys` → 2; the frame's size written as a literal 160x144 instead of read
+from `cart.width`/`cart.height` → 1; the line the page reports the size in
+replaced by a bare sizing call, so the numbers come from another measurement →
+
+1. No cartridge byte moves in this change, so no cart hash moves with it.
 
 ## What the browser cannot do yet: sound
 
@@ -372,5 +500,17 @@ family the verification tools use (`loadMedia` wants `genesis` for the Game Gear
       a deploy ships a cart, `curl -sI <page url>/emulators/gb.wasm` settles it.
 - [ ] If the download ever matters more than the honesty: serve the `.wasc` and inflate
       it in JS, or ship one port's cart behind the menu entry that chooses it.
+- [ ] The room a real page leaves: `roomLeft` has never run against a browser. Its
+      numbers — what the log's lines and the sticky menu bar take from a viewport,
+      what `getComputedStyle` says `main`'s gutters and gaps are — are read from
+      `web/styles.css`, not measured, and the scales `tests/web-scale.test.ts`
+      records are answers for hand-named rooms. A DOM harness (jsdom, or one
+      Playwright page against `scripts/serve-web.mjs`) that asserts the frame's
+      `clientWidth` at 390x844 and 1440x900 is the instrument; until it exists, no
+      number in that section may be quoted as what a display showed.
+- [ ] Device pixel ratio: the frame is scaled in CSS px, so at a DPR above 1 one
+      cart pixel lands on a fraction of a device pixel and `image-rendering` cannot
+      help. Find out whether that is visible on a phone (the frames are small at 1x
+      there) before adding anything that reads `devicePixelRatio`.
 - [ ] The 8-pixel Game Gear border and the 152×120 safe area: decide once whether the
       page crops to the playable window or draws the frame as the hardware would.

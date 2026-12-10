@@ -316,19 +316,33 @@ main {
 /* A cartridge on screen: the frame the cart drew takes the room the cards had,
  * and the web game's own panels step aside. Its log stays put, because a port
  * reports what it is doing in the same lines the web game does. The frame is
- * shown as the hardware would, borders and all, and scaled up in whole pixels.
+ * shown as the hardware would, borders and all, and scaled up in whole pixels —
+ * whole, because `image-rendering: pixelated` cannot make a half pixel: at a
+ * fractional width some cart pixels are two CSS pixels wide and some are three.
+ * The size is a number the page decides, at the largest whole multiple the room
+ * it leaves can take (`applyFrameSize` in `src/ui/web/index.ts`), and the
+ * stylesheet only reads it: `--frame-w`/`--frame-h` are the frame's size in CSS
+ * pixels or the fallback, and `min(100%, …)`/`min(100vw, …)` are the guards for a
+ * page whose script has not sized it.
  */
 .emulator-frame {
   display: none;
-  width: min(100%, 32rem);
+  width: min(100%, var(--frame-w, 32rem));
+  height: var(--frame-h, auto);
   align-self: center;
   background: #000;
   border: 1px solid var(--line);
   image-rendering: pixelated;
 }
 
+/* In emulator mode the frame is not kept to the 46rem column the cards live in:
+ * with those panels gone the room is the viewport, less the log's own height and
+ * `main`'s padding, which is what the page measures when it picks a scale. The
+ * frame overflows the column symmetrically, since `main` is centred, so it stays
+ * centred on the page however wide it is. */
 body.emulator .emulator-frame {
   display: block;
+  width: min(100vw, var(--frame-w, 32rem));
 }
 
 body.emulator :is(header, .room, .engaged, .controls) {

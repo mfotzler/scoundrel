@@ -34,6 +34,18 @@ import {
 } from './leaderboard.js';
 import { dropSavedRun, readSavedRun, saveRun } from './save.js';
 import { applyTheme, readTheme, toggleTheme, themeLabel } from './theme.js';
+import {
+  readScale,
+  writeScale,
+  scaleFor,
+  sizeAction,
+  sizeHint,
+  sizeLine,
+  stepScale,
+  type FrameSize,
+  type Room,
+  type SizeAction,
+} from './scale.js';
 import { openCart } from '../emulator/host.js';
 import { keysHint, padKey, Pads } from '../emulator/pads.js';
 
@@ -97,19 +109,28 @@ let roomsCleared = 0;
 /** A cartridge the page is running: its label, and how to stop its loop. */
 let playing: { label: string; stop: () => void } | undefined;
 
+/** Puts one line at the top of the log, oldest dropped off, and hands the element
+ * back: a line about a measurement the page has not taken yet can be filled in once
+ * it has been, which is how `reportFrame` in `playCartridge` keeps its numbers true
+ * instead of describing a page that no longer exists. */
+const sayLine = (text: string): HTMLLIElement => {
+  const item = document.createElement('li');
+  item.textContent = text;
+  dom.log.prepend(item);
+  while (dom.log.childElementCount > LOG_LINES) {
+    const oldest = dom.log.lastElementChild;
+    if (oldest === null) {
+      break;
+    }
+    oldest.remove();
+  }
+  return item;
+};
+
 /** Shows lines in the log, oldest first, newest on top, oldest dropped off. */
 const say = (lines: readonly string[]): void => {
   for (const line of lines) {
-    const item = document.createElement('li');
-    item.textContent = line;
-    dom.log.prepend(item);
-    while (dom.log.childElementCount > LOG_LINES) {
-      const oldest = dom.log.lastElementChild;
-      if (oldest === null) {
-        break;
-      }
-      oldest.remove();
-    }
+    sayLine(line);
   }
 };
 
@@ -383,6 +404,69 @@ const putCartridgeAway = (): void => {
   say([`${current.label}: the cartridge is put away, the web game is where you left it.`]);
 };
 
+/** The room the page leaves a frame, every number read from the live page so a change
+ * to `web/styles.css` moves this with it instead of quietly making the frame too large
+ * for the room it was fitted to. In emulator mode three things share the viewport with
+ * the frame, and each is measured rather than assumed: `main`'s own padding and the
+ * gap between its children, the log — a port reports what it is doing there, so a
+ * frame that filled the screen would push those lines off it — and the sticky menu
+ * bar, which is how the player reaches the button that puts the cartridge away.
+ * Width is the one allowance not taken: in emulator mode the frame is let outside
+ * `main`'s 46rem column up to the viewport, which is what `min(100vw, …)` in the
+ * stylesheet says, and the column is centred, so a wider frame overflows it
+ * symmetrically and stays on the page. It is the height that binds for both served
+ * frames. The 1px border around the frame needs no allowance of its own:
+ * `box-sizing: border-box` is set for every element in that file. The frame's own
+ * box is never read: it is what these numbers decide, so reading it would let the
+ * page shrink the room towards nothing, frame by frame. */
+const roomLeft = (): Room => {
+  const host = dom.emulatorFrame.parentElement;
+  if (host === null) {
+    return { width: window.innerWidth, height: window.innerHeight };
+  }
+  // A computed length is a string, and `rowGap` spells "normal" when a container
+  // has no gap; either way the allowance it asks for is none.
+  const allowance = (spelling: string): number => {
+    const read = Number.parseFloat(spelling);
+    return Number.isFinite(read) ? read : 0;
+  };
+  // An element the page does not have asks for nothing rather than throwing: the
+  // room is a nicety, and a page without one of these still runs a cartridge.
+  const chrome = (element: Element | null): number =>
+    element === null ? 0 : element.getBoundingClientRect().height;
+  const box = window.getComputedStyle(host);
+  const page = window.getComputedStyle(document.body);
+  const taken =
+    allowance(box.paddingTop) +
+    allowance(box.paddingBottom) +
+    allowance(box.rowGap) +
+    allowance(page.rowGap) +
+    // The menu bar holds the "Console ports" button as a direct child, so that
+    // button's own parent is the bar, and the bar is sticky at the bottom of the
+    // page: it is in the flow, and takes its height from the viewport.
+    chrome(dom.emulator.parentElement);
+  return {
+    width: window.innerWidth,
+    height: Math.max(1, window.innerHeight - taken - chrome(dom.log)),
+  };
+};
+
+/** Writes the frame's CSS size and returns the line that says what it drew: the scale,
+ * the size in CSS pixels, and whether the room or the player decided it. One
+ * measurement answers both, so the frame and the sentence about it cannot drift
+ * apart. The stylesheet owns no number of its own beyond the fallback and the
+ * guard that a frame never exceeds the viewport (`min(100vw, …)`). Width and
+ * height are both written, each a whole multiple of the cart's own pixels, rather
+ * than letting one axis be derived from the other. */
+const applyFrameSize = (frame: FrameSize): string => {
+  const room = roomLeft();
+  const choice = readScale(storage);
+  const scale = scaleFor(frame, room, choice);
+  dom.emulatorFrame.style.setProperty('--frame-w', `${frame.width * scale}px`);
+  dom.emulatorFrame.style.setProperty('--frame-h', `${frame.height * scale}px`);
+  return sizeLine(frame, room, choice);
+};
+
 /** Runs a cartridge. The page supplies only a clock, a keyboard and a canvas: every
  * rule, every pixel and every sound is the ROM's own. The frame is copied as the
  * cart drew it, border and all, which for the Game Gear means the 8 pixels of black
@@ -404,6 +488,9 @@ const playCartridge = (port: ServedPort): void => {
       }
       cart.init();
       const pads = new Pads(port.port);
+      // The pixels the cart draws, as it reports them: the frame's size on screen is
+      // derived from these, never from the manifest's `screen` numbers.
+      const drawn: FrameSize = { width: cart.width, height: cart.height };
       let stopped = false;
       let frame = 0;
       let last = 0;
@@ -421,18 +508,54 @@ const playCartridge = (port: ServedPort): void => {
         surface.putImageData(image, 0, 0);
         window.requestAnimationFrame(step);
       };
+      /** The page's line about the frame it drew, in one place so resizing the
+       * window updates that line instead of adding another: a page being dragged
+       * wider fires `resize` many times. The line goes into the log before the
+       * size is measured, because its own height is part of the room a frame
+       * shares, and the numbers are filled in after that measurement — so the
+       * sentence cannot describe a page that is not the one being drawn. */
+      let frameLine: HTMLLIElement | undefined;
+      const reportFrame = (): void => {
+        // The log keeps its last eight lines, so this one may have scrolled away;
+        // a detached element would keep being updated invisibly, so it is remade.
+        if (!frameLine?.isConnected) {
+          frameLine = sayLine('Frame: sizing this screen.');
+        }
+        frameLine.textContent = `Frame: ${applyFrameSize(drawn)}.`;
+      };
+      /** `-`, `=` and `0` while the cartridge runs: a frame too small to read is the
+       * player's own to fix, and the size they pick is kept for the next cartridge.
+       * Stepping uses the room as it is now; what is then drawn uses the room as
+       * it is after the line reporting it is on the page. */
+      const resizeFrame = (action: SizeAction): void => {
+        writeScale(storage, stepScale(readScale(storage), action, drawn, roomLeft()));
+        reportFrame();
+      };
       const press = (event: KeyboardEvent): void => {
         if (event.key === 'Escape') {
           putCartridgeAway();
           return;
         }
-        pads.press(padKey(event));
+        const action = sizeAction(event.key);
+        if (action === undefined) {
+          pads.press(padKey(event));
+          return;
+        }
+        // A held key repeats, and a held `-` would walk the frame down to 1x. The pads
+        // take repeats as one press of a button by design, so this guard is only here.
+        if (!event.repeat) {
+          resizeFrame(action);
+        }
       };
       const lift = (event: KeyboardEvent): void => {
         pads.release(padKey(event));
       };
+      const resized = (): void => {
+        reportFrame();
+      };
       window.addEventListener('keydown', press);
       window.addEventListener('keyup', lift);
+      window.addEventListener('resize', resized);
       window.requestAnimationFrame(step);
       playing = {
         label: port.label,
@@ -440,14 +563,24 @@ const playCartridge = (port: ServedPort): void => {
           stopped = true;
           window.removeEventListener('keydown', press);
           window.removeEventListener('keyup', lift);
+          window.removeEventListener('resize', resized);
+          dom.emulatorFrame.style.removeProperty('--frame-w');
+          dom.emulatorFrame.style.removeProperty('--frame-h');
         },
       };
       document.body.classList.add('emulator');
       say([
         `${port.label}: a ${formatBytes(port.bytes)} cartridge is running.`,
         keysHint(port.port),
+        sizeHint,
         'The menu button again, or Escape, puts the cartridge away.',
       ]);
+      // Sized last: the log is part of the room a frame has to share, so its lines
+      // are on the page before the room that fits is measured — and `reportFrame`
+      // then says the scale it chose, measured with that sentence on the page too,
+      // which is how a first-time player is told the frame is as large as this
+      // screen takes and what to press to change it.
+      reportFrame();
     })
     .catch((error: unknown) => {
       say([
