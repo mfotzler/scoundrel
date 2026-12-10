@@ -14,7 +14,7 @@ hotter page. What the browser cannot do yet is make any sound, on any of the thr
 SNES port's cart is pinned and served as of 2026-12-10; its ROM comes from the port's own
 container (`snes/tools/snes.sh sdk` builds the SDK's tools for this CPU, the section
 below), and the deploy workflow builds the ROM there and the gate measures the cart. For
-starting a new game in this shape, `../../WASM_PLAYBOOK.md` is the sequence — phases, gates,
+starting a new game in this shape, `../../guidance/README.md` is the sequence — phases, gates,
 traps — and it cites every number here as Scoundrel's, measured on these carts on this
 toolchain, never as a baseline to copy.
 
