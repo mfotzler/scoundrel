@@ -526,6 +526,47 @@ snes x (1<<0) promises "engages", and the cartridge says message "YOU SLIPPED PA
 cursor 0, health 20, room 44c88482 (the control: message "", cursor 0, health 20, room 81430483)
 ```
 
+- [x] **Why 42.7 MB for a 256 KB cartridge, measured.** `node scripts/wasm_sections.mjs` (new; it
+      walks the wasm section table, then every function body, every data segment, the `memory`
+      section and the file's own `romdev.recompile` descriptor, and each walk
+      checks it landed on its section's end) on the pinned bytes: `snes.wasm` is 94.349% code
+      (40 285 384 B in 485 function bodies) and 5.610% data (2 395 205 B), and inside the data the
+      cartridge image is one segment of 262 144 B at linear `0x100000` - **0.61% of the file**. The
+      bulk is the recompiler's translated core, which the code section's `name` section labels
+      `shard0`...`shard255`: 256 bodies, 40 199 465 B, **94.148% of the file**, a mean of
+      157 029 B (min 116 946, max 168 412) - 8× the Game Boy's 32 shards at 3.4× the size per
+      shard (its mean 46 445 B; the Game Gear's 51 021 B over 80 shards). **209 of the 256 are
+      exactly 160 657 B** - 33 577 313 B, 78.6% of the file in one repeated shape, which is what
+      gzip's 36.8× eats: 1 158 901 B under `gzip -9 -c` (the script's own node zlib prints
+      1 156 032 B, a 2 869 B gap that is not explained; no transfer is claimed). The named
+      hand-written runtime around the shards is 200 functions, 84 050 B, 0.2% of the file - its
+      three biggest are `interp` 32 044 B, `smp_step` 21 409 B, `step` 5 970 B. The Game Boy's
+      cart from the same builder is 82.559% code, 306 bodies, none over 100 KB (largest
+      68 243 B), and the Game Gear's 91.616%, 175 bodies, one over 100 KB (its `z80_interp`,
+      131 827 B): the 23x is a per-core property, not a per-container one. The recompiler's translated source is `snes` 30 files / 5 614 504 B against
+      `gb` 11 / 583 476, `sms` 12 / 386 628, `nes` 8 / 212 851, and the SNES's four biggest files are
+      precompiled chip units (`ares-chips.json` 3 023 846 B - `necdsp`, `armdsp`;
+      `snes9x-chips.json` 1 173 054 B - `dsp`, `seta`, `st018`, `obc1`, `srtc`, `msu1`;
+      `snes9x-superfx.json` 705 979 B; `snes9x-apu.json` 152 333 B) - silicon this port's cartridge
+      does not use. Not measured: which units the served cart carries (the names in the file are
+      `shardN`, not unit names, and no per-unit size was taken), and what the 2 097 152 B data
+      segment at linear `0x240000` is.
+- [x] **What the served cart says about itself, and the licence that follows.** The
+      `romdev.recompile` section of `web/emulators/snes.wasm` (10 863 B, read by the same script)
+      names its upstream - snes9x at `185488cd...` - the source it was translated from
+      (`romdevtools 0.156.3 (npm), src/analysis/recompile/wat/snes/`) and the licence:
+      `LicenseRef-snes9x AND LGPL-2.1-or-later`, whose first term the file writes as "snes9x
+      licence: non-commercial, the cart may not be sold or used commercially, and the licence must
+      go with every copy". The Game Gear's cart says
+      `LicenseRef-GenesisPlusGX AND LGPL-2.1-or-later` (also non-commercial) and the Game Boy's
+      `GPL-2.0-only AND MIT` (a source-offering obligation). The page is free, sells nothing and
+      keeps no emulator in git -
+      the shape the non-commercial term describes - and the rule that follows is that a version
+      which charges for anything drops the SNES and Game Gear carts. The `memory` section says the
+      42.7 MB is not address space either: 125 pages = 8 192 000 B reserved, no max, and the
+      descriptor's largest window with nothing named in it, `0x9b7f1..0x600000` = 5 654 543 B,
+      contains the 2 097 152 B segment at `0x240000` - where it sits, not what it is. Not read:
+      romdevtools' `LICENSES/` texts, so this is the file's own `terms` array, not the full licence.
 - [x] **Served, not just built.** Re-measured on the dev server at :4173 through the page's own
       host: `snes emulators/snes.wasm 42698264B sha256match=true 256x224 litPixels=57344` - 57 344
       lit pixels is every pixel of the frame, the same fact as the `contentBox`. The two handheld
@@ -558,4 +599,7 @@ container's size (the build unpacks it and keeps the wasm), a second SNES recomp
 "the next build prints the same cart bytes" is a claim `--check` will make on CI's run, not one
 measured twice - the cart's audio beyond the ring's peak, and the weapon help row itself: the runs
 that measured `1<<3` never printed `X FIGHT WITH WEAPON`, because the cursor was not on a usable
-monster, so that row's meaning is read from `ui.c`, not from a screenshot.
+monster, so that row's meaning is read from `ui.c`, not from a screenshot. Also not measured: the
+served cart's per-unit code sizes (so nothing here says what a LoROM-only recompile would save),
+the 2 097 152 B data segment at linear `0x240000`, a browser session with the pad - the promises
+are checked against the cartridge, and the browser's key events are unit-tested against `padKey`.

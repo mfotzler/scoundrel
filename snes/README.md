@@ -558,6 +558,28 @@ Measured 2026-12-10, all on this machine, with the ROM built by `SNES_SDK=v2
   from `snes/scoundrel.sfc` 262 144 B at `ae5cb00a4f0d…` — the record's hash, unmodified.
   gzip `-9` gives 1 158 901 B. The cart is a build output and gitignored, like the `.sfc`:
   the committed artifact is the pin in `web/emulators/manifest.json`.
+- **why 42.7 MB for a 256 KB cartridge**: `node scripts/wasm_sections.mjs` (it walks the wasm
+  section table, then every function body and every data segment, then the `memory` section
+  and the file's own `romdev.recompile` descriptor, and checks each walk landed on its
+  section's end) measures the pinned bytes **94.349% code** (40 285 384 B in 485
+  function bodies) and 5.610% data (2 395 205 B). The cartridge is one data segment of
+  262 144 B at linear `0x100000` — **0.61% of the file**. The code is the recompiler's
+  translated core, which the file's `name` section labels `shard0`…`shard255`: 256 functions,
+  40 199 465 B, **94.148% of the file**, a mean of 157 029 B a body — 8× the Game Boy's shard
+  count at 3.4× the size per shard. 209 of the 256 are exactly 160 657 B (33 577 313 B, 78.6%
+  of the file), the shape of a pre-translated snes9x, and what gzip's 36.8× eats (1 158 901 B
+  under `gzip -9 -c`). The Game Boy's cart from the same builder is 82.559% code with
+  no body over 100 KB (largest 68 243 B), so the 23× is a per-core property, not a container
+  one; the recompiler's translated SNES source is 5 614 504 B against the Game Boy's
+  583 476 B, and its four biggest files are chip units (`ares-chips.json` 3 023 846 B,
+  `snes9x-chips.json` 1 173 054 B, `snes9x-superfx.json` 705 979 B, `snes9x-apu.json`
+  152 333 B) this LoROM cartridge does not use.
+- **the served cart carries non-commercial code, and says so**: its `romdev.recompile` section
+  reports `LicenseRef-snes9x AND LGPL-2.1-or-later`, upstream snes9x at `185488cd…`, translated
+  from `romdevtools 0.156.3 (npm), src/analysis/recompile/wat/snes/`, first term "snes9x licence:
+  non-commercial, the cart may not be sold or used commercially, and the licence must go with
+  every copy". The page is free, sells nothing and ships no emulator in git; a version that
+  charges has to drop this cart. The full texts (`LICENSES/` in romdevtools) were not read.
 - **`npm run emulators:check`** → `CHECK OK: 3 cart(s) match their pin, and the page host
 draws the pinned frame.` The SNES row's measured fields: abiVersion 4, imports 0, exports
   30, `missing: []`, screen 256x224, `audioSampleRate` 32 040, `peakSample: 0`,
@@ -616,6 +638,10 @@ What was **not** measured: a browser session (the gates drive the page's host, n
 what GitHub Pages sends for these bytes (no egress here; `web/_headers` asks for
 `application/wasm` and the transfer encoding is unconfirmed), a `frame({op:'flash'})` check
 on this cart, the `.wasc` container's size (the build unpacks it and keeps the wasm), a
+second SNES recompile, which translated units the served cart carries (so nothing here says
+what a LoROM-only recompile would save) or the 2 097 152 B data segment at linear
+`0x240000`, the licence texts in romdevtools' `LICENSES/` (only the descriptor's own `terms`
+array was read), a
 second SNES recompile (so "the next build prints the same cart bytes" is a claim the gate
 will make, not one measured twice), and the cart's audio beyond the ring's peak.
 

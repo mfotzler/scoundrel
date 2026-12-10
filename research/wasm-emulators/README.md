@@ -20,9 +20,10 @@ the re-runnable measurement and the gate: `node scripts/emulator-carts.mjs --che
 bytes themselves are produced by `scripts/build-emulators.mjs`, so they live in no commit;
 the manifest next to them (`web/emulators/manifest.json`) is what the page reads to learn
 which carts exist. A section that measures something other than a cart's bytes names the
-command that measured it — `scripts/pad_probe.mjs` for what a button bit does to a frame,
-`tests/web-scale.test.ts` for the scale a room takes — and that is the rule this document
-is written under: a number with no command is not a measurement.
+command that measured it — `scripts/pad_probe.mjs` for what a button bit does to a frame and
+to the cartridge's own state, `scripts/wasm_sections.mjs` for what a cart's bytes are made of,
+`tests/web-scale.test.ts` for the scale a room takes — and that is the rule this document is
+written under: a number with no command is not a measurement.
 
 ---
 
@@ -110,8 +111,122 @@ gzip -9 of the raw wasm (1 158 901 B) is the only compressed SNES number on this
 The size gap, as measured: `42 698 264 / 1 866 015` is 23× the Game Boy's file raw and
 4.5× compressed. Per byte the SNES cart is the most compressible of the three — gzip
 shrinks it 36.8×, against 7.3× for the Game Boy and 8.0× for the Game Gear — so most of
-those 42.7 MB are repetitive bytes. What they are is not measured here: no section,
-symbol map or size breakdown of the SNES cart was taken.
+those 42.7 MB are repetitive bytes.
+
+## What the 42.7 MB is: the core's code, not the cartridge
+
+The question a 256 KB `.sfc` served as a 42.7 MB file asks is "what is in there". Measured
+2026-12-10 with `node scripts/wasm_sections.mjs`, which walks the wasm section table and
+then the size of every function body and every data segment, and then the `memory` section
+and the file's own `romdev.recompile` descriptor, so the address space and the licence are
+measured from the same bytes (each walk checks it landed on its section's end and says so):
+
+|                 | file       | code section         | bodies | bodies over 100 KB                               | data section       | data segments over 8 192 B                                                |
+| --------------- | ---------- | -------------------- | ------ | ------------------------------------------------ | ------------------ | ------------------------------------------------------------------------- |
+| `gb.wasm`       | 1 866 015  | 1 540 563 (82.559%)  | 306    | none (largest body 68 243 B)                     | 316 599 (16.967%)  | 262 144 B at `0xa9800`, 32 768 B at `0x40000`                             |
+| `gamegear.wasm` | 4 614 274  | 4 227 402 (91.616%)  | 175    | 1 (131 827 B)                                    | 378 787 (8.209%)   | 327 680 B at `0x110000`, 49 152 B at `0xf0000`                            |
+| `snes.wasm`     | 42 698 264 | 40 285 384 (94.349%) | 485    | 256, together 40 199 465 B = 94.148% of the file | 2 395 205 (5.610%) | 2 097 152 B at `0x240000`, 262 144 B at `0x100000`, 32 768 B at `0x9c000` |
+
+The "code section" and "data section" columns are the sections' own bytes; the data one is
+payload plus segment headers, measured as `snes` 2 395 104 + 101, `gamegear` 378 707 + 80,
+`gb` 316 488 + 111. Every walk in the script prints whether it landed on its section's end
+(all three carts: it does), which is what makes the body and segment sums a measurement
+rather than a parse that stopped early. No compressed figure is read off these tables, so
+neither has a gzip column: every gzip number on this page is `gzip -9 -c` on the file, from
+the command the sentence names. The script prints node's `zlib.gzipSync(level 9)` — a
+different deflate implementation — and where its number is quoted it is labelled node's.
+
+So the served SNES cart is **0.61% cartridge**: the `.sfc`'s 262 144 B is one data segment at
+linear `0x100000` — the LoROM window the cart's own `romdev.recompile` section describes
+(`referenceCore: snes9x`, `mapping: lorom`, `romSha1: 7087bf53…`, with wram/vram/cgram/oam/aram
+as linear regions). The other 94.349% is wasm code, and the code section's own `name` section
+says how that code is split — same run, same script:
+
+| cart            | the recompiler's `shardN` bodies | their bytes          | a body: mean, min .. max    | named runtime (fns / bytes) |
+| --------------- | -------------------------------- | -------------------- | --------------------------- | --------------------------- |
+| `gb.wasm`       | 32 of 306                        | 1 486 246 (79.648%)  | 46 445, 19 371 .. 68 243    | 251 / 51 899                |
+| `gamegear.wasm` | 80 of 175                        | 4 081 656 (88.457%)  | 51 021, 39 829 .. 62 012    | 92 / 144 259                |
+| `snes.wasm`     | 256 of 485                       | 40 199 465 (94.148%) | 157 029, 116 946 .. 168 412 | 200 / 84 050                |
+
+The `shardN` functions are the translated core, and the SNES's 256 of them are **94.148% of
+the file** — 8× the Game Boy's shard count, at 3.4× the size per shard. So the 42.7 MB is not
+one enormous function: 209 of the 256 are **exactly 160 657 B**, together 33 577 313 B, the
+bulk of the file in one repeated shape. That repetition is why gzip gets 36.8× out of it —
+1 158 901 B for the SNES under `gzip -9 -c`, against 42 698 264 B raw. (No transfer is
+claimed: that is a local compression of these bytes, and what Pages sends is the follow-up the
+CI section names. The script itself prints node's `zlib.gzipSync(level 9)`, a different deflate
+implementation: 1 156 032 B for the SNES, 671 198 B for the Game Gear, 261 631 B for the Game
+Boy, against 1 158 901, 574 150 and 254 486 B from `gzip -9 -c`. The gap runs both ways —
+2 869 B smaller on the SNES, 7 145 B bigger on the Game Boy — and is not explained here, which
+is why every compressed figure on this page names the command that produced it, and the script's
+own number is labelled node's.)
+
+The named functions are the hand-written runtime around the shards, and they are small: the
+SNES's 200 of them are 84 050 B, 0.2% of the file, its three biggest being `interp` 32 044 B,
+`smp_step` 21 409 B and `step` 5 970 B. The Game Gear's one body over 100 KB is its
+`z80_interp` at 131 827 B, and the Game Boy's largest body is 68 243 B, so the handheld has no
+body over 100 KB at all: the whole of the 23× between the SNES and Game Boy carts is
+per-core, not per-container.
+
+Where the SNES's code comes from, measured the same day: the recompiler's translated source
+under `node_modules/romdevtools/src/analysis/recompile/wat/` is, per platform, `snes` 30 files
+/ 5 614 504 B, `genesis` 11 / 1 259 588, `gb` 11 / 583 476, `gba` 10 / 497 226, `sms` 12 /
+386 628, `nes` 8 / 212 851. The SNES's four biggest are precompiled **chip** units:
+`ares-chips.json` 3 023 846 B (units `necdsp`, `armdsp`), `snes9x-chips.json` 1 173 054 B
+(units `dsp`, `seta`, `st018`, `obc1`, `srtc`, `msu1`, …), `snes9x-superfx.json` 705 979 B and
+`snes9x-apu.json` 152 333 B. The SNES is 9.6× the Game Boy's translated source, and the extra
+is silicon the handheld carts have no equivalent of: DSP chips, Super FX, the SPC700.
+`scoundrel.sfc` uses none of them — it is a plain LoROM with no chip — and the builder links
+units this cart has no use for. Which units the served cart actually carries is **not
+measured**: the names in the file are `shard0`…`shard255`, not unit names, no per-unit size
+was taken, and the build unpacks the `.wasc` and discards it, so its SNES size is unmeasured
+too. Neither is what the 2 097 152 B data segment at linear `0x240000` **is** — 8× the
+cartridge image it sits next to; the block below bounds where it sits, not what it is.
+
+What that leaves on the table, stated as the open question it is: a SNES cart that ships
+only the units a LoROM needs would be smaller by some unmeasured amount. Nothing in this
+repo can make that change — the units are romdev's — and no measurement here says how much
+it would save, so it is a question to take upstream, not a number to quote.
+
+The file states its own provenance and licence, and a served page has to read that part.
+`romdev.recompile` is 10 863 B on the SNES (5 184 B on the Game Gear, 3 906 B on the Game Boy),
+and it names the upstream and its commit, the source the code was translated from
+(`romdevtools 0.156.3 (npm), src/analysis/recompile/wat/snes/`) and the licence, as an SPDX
+expression with the terms in the file's own words (measured 2026-12-10, same script):
+
+| cart            | spdx                                             | the first term, as the file writes it                                                                                    |
+| --------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `gb.wasm`       | `GPL-2.0-only AND MIT`                           | "GPL-2.0: sharing the cart requires offering its complete corresponding source under the GPL"                            |
+| `gamegear.wasm` | `LicenseRef-GenesisPlusGX AND LGPL-2.1-or-later` | "Genesis Plus GX licence: non-commercial, the cart may not be sold or used in a commercial product or activity"          |
+| `snes.wasm`     | `LicenseRef-snes9x AND LGPL-2.1-or-later`        | "snes9x licence: non-commercial, the cart may not be sold or used commercially, and the licence must go with every copy" |
+
+Each expression is the sum of two upstream entries the same section names, each with a URL and
+a commit: the SNES cart is `snes9x (bus, CPU timing, DMA, PPU, SPC700, chips)`
+(`github.com/libretro/snes9x`, `185488cd83…`, `LicenseRef-snes9x`) plus `snes_spc S-DSP`
+(the `SPC_DSP.cpp` in snes9x, same repo and commit, `LGPL-2.1-or-later`); the Game Gear's is
+Genesis Plus GX at `162c3439a6…` (`LicenseRef-GenesisPlusGX`) plus the `blip_buf` shipped in it
+(LGPL); the Game Boy's is gambatte at `3262c2aa4a…` (`GPL-2.0-only`) plus the MIT `blipper`
+resampler from the same repository.
+
+Two of the three carts carry a **non-commercial** core, and the Game Boy's carries a
+source-offering obligation. This page serves all three for nothing, sells nothing, and ships no
+emulator in git — the shape the non-commercial term describes — and nothing here is a legal
+opinion: the full texts live in romdevtools' `LICENSES/`, which was **not** read. The
+consequence the file's own words force is a rule for whoever serves this: a version of the page
+that charges for anything, in any form, has to drop the SNES and Game Gear carts.
+
+The same section is the map of the linear memory, and it says the address space is not the file:
+the `memory` section declares one memory of **125 pages = 8 192 000 B** for the SNES (20 pages =
+1 310 720 B for the Game Boy, 31 = 2 031 616 B for the Game Gear), with no maximum — a
+reservation the runtime makes, no bytes in the file — and `romdev.recompile` names 42 linear
+ranges, 6 after merging, reaching `0x610000`. Its largest window with nothing named in it is
+`0x9b7f1..0x600000` = 5 654 543 B, and three data segments sit wholly inside it: the 2 097 152 B
+one at `0x240000`, the `.sfc` image's 262 144 B at `0x100000` and 32 768 B at `0x9c000`. Sitting
+in an unnamed window is not a defect: the note maps the console's RAM regions and probe fields,
+not the cartridge image, and the handhelds behave the same way (the Game Gear's 327 680 B at
+`0x110000` and 49 152 B at `0xf0000` are both inside its largest unnamed window,
+`0xe94f2..0x1f0000`). So the bound this pass produced on the 2 097 152 B segment is where it
+sits, not what it is.
 
 ## The cart bytes are reproducible, and pinned
 
