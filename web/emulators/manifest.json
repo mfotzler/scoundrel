@@ -78,7 +78,31 @@
       "source": "romdev disasm({target:'recompile', emit:'wasmcart', platform:'snes'}) of the SNES ROM of record; see research/wasm-emulators/README.md for the call and the verification run",
       "note": "Authored, never measured: this repository commits no .sfc, and the ROM comes from the PVSnesLib container the deploy workflow runs. The measured fields arrive with the first deploy that built the cart, and until they do this port is not in \"served\" and the menu does not offer it.",
       "romSha256": "ae5cb00a4f0d8f54c5156aab8d3fe6378ffc2eb9a88216840d8117e2de004dba",
-      "romBytes": 262144
+      "romBytes": 262144,
+      "cartSha256": "ff7bb5a026e9472a3a0d67b76d27d22a7410bc9959eef2efdc4e1af0864b3af5",
+      "cartBytes": 42698264,
+      "abiVersion": 4,
+      "imports": 0,
+      "exports": 30,
+      "missing": [],
+      "memoryExport": true,
+      "screen": {
+        "width": 256,
+        "height": 224
+      },
+      "audioSampleRate": 32040,
+      "sound": {
+        "stereoFrames": 132524,
+        "firstSoundFrame": 1,
+        "framesWriting": 248,
+        "peakSample": 0
+      },
+      "gpuApi": 0,
+      "flags": 0,
+      "trapped": 0,
+      "trappedAt": 0,
+      "firstOutputFrame": 9,
+      "frameSha256": "c5b9c7704821b00ed0d6e8b583dfdf35eb8426908e6c1d0bdebf081d9bd0b9f1"
     }
   ],
   "served": [
@@ -108,6 +132,20 @@
         "height": 192
       },
       "audioSampleRate": 44100,
+      "hasAudio": false
+    },
+    {
+      "port": "snes",
+      "label": "SNES",
+      "file": "web/emulators/snes.wasm",
+      "url": "emulators/snes.wasm",
+      "bytes": 42698264,
+      "sha256": "ff7bb5a026e9472a3a0d67b76d27d22a7410bc9959eef2efdc4e1af0864b3af5",
+      "screen": {
+        "width": 256,
+        "height": 224
+      },
+      "audioSampleRate": 32040,
       "hasAudio": false
     }
   ]

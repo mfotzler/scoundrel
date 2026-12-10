@@ -16,7 +16,7 @@ import {
 } from '../src/ui/web/scale';
 import { bitFor, boundKeys } from '../src/ui/emulator/pads';
 
-/** The two served frames, taken from the manifest the page reads rather than written
+/** The three served frames, taken from the manifest the page reads rather than written
  * out here: every number below was measured against those pixels, and if the manifest
  * ever names a different screen the numbers stop matching rather than going quiet. */
 const web = new URL('../web/', import.meta.url);
@@ -107,26 +107,33 @@ const sweptProblems = (frame: FrameSize): string[] =>
 describe('the size a screen takes', () => {
   it('measures the frames the manifest lists, and none other', async () => {
     const frames = await servedFrames();
-    expect(Object.keys(frames).sort()).toEqual(['gamegear', 'gb']);
+    expect(Object.keys(frames).sort()).toEqual(['gamegear', 'gb', 'snes']);
     expect(frames['gb']).toEqual({ width: 160, height: 144 });
     expect(frames['gamegear']).toEqual({ width: 256, height: 192 });
+    expect(frames['snes']).toEqual({ width: 256, height: 224 });
   });
 
-  it('takes the largest whole multiple that fits, for the two served frames', async () => {
+  it('takes the largest whole multiple that fits, for the three served frames', async () => {
     const frames = await servedFrames();
     // 2x and 1x in a phone's room: the Game Gear's 256 px frame has no second copy
     // across 366 px of width, and the Game Boy's third copy (480 px) does not fit
-    // across 366 either, though it would fit twice inside 520 of height.
+    // across 366 either, though it would fit twice inside 520 of height. The SNES is
+    // the Game Gear's width and 32 px taller, so 1x.
     expect(largestFitting(frames['gb'], ROOMS.phone)).toBe(2);
     expect(largestFitting(frames['gamegear'], ROOMS.phone)).toBe(1);
+    expect(largestFitting(frames['snes'], ROOMS.phone)).toBe(1);
     // 3x and 2x in an 800-wide room: height binds both, at 576 px of 476 for the
-    // Game Gear and the same 576 for the Game Boy.
+    // Game Gear and the same 576 for the Game Boy. The SNES is bound by height too —
+    // 224*2 = 448 fits 476 and a third copy (672) does not.
     expect(largestFitting(frames['gb'], ROOMS.laptop)).toBe(3);
     expect(largestFitting(frames['gamegear'], ROOMS.laptop)).toBe(2);
+    expect(largestFitting(frames['snes'], ROOMS.laptop)).toBe(2);
     // 5x and 4x in a desktop's room: height is what stops the Game Boy at 5, and the
-    // Game Gear at 4, not width; the width here is 1440 less the page's gutters.
+    // Game Gear at 4, not width; the width here is 1440 less the page's gutters. The
+    // SNES stops at 3 for the same reason: 224*3 = 672 fits 800, 896 does not.
     expect(largestFitting(frames['gb'], ROOMS.desktop)).toBe(5);
     expect(largestFitting(frames['gamegear'], ROOMS.desktop)).toBe(4);
+    expect(largestFitting(frames['snes'], ROOMS.desktop)).toBe(3);
   });
 
   it('answers 1 rather than a fraction when the room cannot take a frame', async () => {
@@ -178,7 +185,7 @@ describe('a size the player asks for', () => {
   it('says what the screen decided when it was asked to', async () => {
     const frames = await servedFrames();
     for (const room of [ROOMS.phone, ROOMS.laptop, ROOMS.desktop]) {
-      for (const port of ['gb', 'gamegear']) {
+      for (const port of ['gb', 'gamegear', 'snes']) {
         // The lines `reportFrame` in `playCartridge` puts in the log, for the rooms
         // the document's table records.
         expect(sizeLine(frames[port], room, 'fit'), `${port} ${room.width}x${room.height}`).toMatch(
@@ -192,11 +199,17 @@ describe('a size the player asks for', () => {
     expect(sizeLine(frames['gamegear'], ROOMS.laptop, 'fit')).toBe(
       '2x (512x384 px): the largest this screen takes',
     );
+    expect(sizeLine(frames['snes'], ROOMS.laptop, 'fit')).toBe(
+      '2x (512x448 px): the largest this screen takes',
+    );
     expect(sizeLine(frames['gb'], ROOMS.desktop, 'fit')).toBe(
       '5x (800x720 px): the largest this screen takes',
     );
     expect(sizeLine(frames['gamegear'], ROOMS.desktop, 'fit')).toBe(
       '4x (1024x768 px): the largest this screen takes',
+    );
+    expect(sizeLine(frames['snes'], ROOMS.desktop, 'fit')).toBe(
+      '3x (768x672 px): the largest this screen takes',
     );
   });
 

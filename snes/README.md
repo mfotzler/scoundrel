@@ -8,21 +8,22 @@ design, and the port itself.
 
 Working, tested code:
 
-| Piece                                         | Status                                                                                                                                   |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `../common/src/game` — rules engine in pure C | Done: 153 580 host unit checks, 878 shared-scenario checks. One copy, three cartridges                                                   |
-| `src/ui/snes/ui.c` — screens + input map      | Done, 65 112 headless test checks through a mock SDK (`test/mock/`)                                                                      |
-| `src/ui/snes/main.c` — hardware bring-up      | Done                                                                                                                                     |
-| Shared scenarios (`fixtures/cases.txt`)       | Done: the same file drives the TypeScript tests and the C runner, checksum-pinned                                                        |
-| Mutation gate (`tools/mutants.tsv`)           | Done: **159 wrong rules, 159 killed**                                                                                                    |
-| `scoundrel.sfc` — 256 KB LoROM FastROM        | Builds clean: 65% ROM used (incl. 16 KB art), 6% WRAM, wlalink header                                                                    |
-| Playable text-mode game                       | Yes: title → room (4 cards, HUD, cursor) → game over, D-pad + A/B/X/Start                                                                |
-| Flicker-free frame loop                       | Done, see "Frame budget" below                                                                                                           |
-| Card art (125 tiles, 64×64 cards)             | Done, see "Card art" below                                                                                                               |
-| Dungeon wall on the text layer                | Done, see "Dungeon background" below                                                                                                     |
-| Emulator CI (`luna test`)                     | Done: 5 manifests play the real ROM, 0 skipped                                                                                           |
-| `snes.sh sdk` — the SDK built from source     | Done 2026-12-10, for a CPU below the shipped binaries' x86-64-v3; its cart is byte-identical to the record, `ae5cb00a…` (see "Building") |
-| Music                                         | Not started (`snesmod`)                                                                                                                  |
+| Piece                                             | Status                                                                                                                                                                        |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `../common/src/game` — rules engine in pure C     | Done: 153 580 host unit checks, 878 shared-scenario checks. One copy, three cartridges                                                                                        |
+| `src/ui/snes/ui.c` — screens + input map          | Done, 65 112 headless test checks through a mock SDK (`test/mock/`)                                                                                                           |
+| `src/ui/snes/main.c` — hardware bring-up          | Done                                                                                                                                                                          |
+| Shared scenarios (`fixtures/cases.txt`)           | Done: the same file drives the TypeScript tests and the C runner, checksum-pinned                                                                                             |
+| Mutation gate (`tools/mutants.tsv`)               | Done: **159 wrong rules, 159 killed**                                                                                                                                         |
+| `scoundrel.sfc` — 256 KB LoROM FastROM            | Builds clean: 65% ROM used (incl. 16 KB art), 6% WRAM, wlalink header                                                                                                         |
+| Playable text-mode game                           | Yes: title → room (4 cards, HUD, cursor) → game over, D-pad + A/B/X/Start                                                                                                     |
+| Flicker-free frame loop                           | Done, see "Frame budget" below                                                                                                                                                |
+| Card art (125 tiles, 64×64 cards)                 | Done, see "Card art" below                                                                                                                                                    |
+| Dungeon wall on the text layer                    | Done, see "Dungeon background" below                                                                                                                                          |
+| Emulator CI (`luna test`)                         | Done: 5 manifests play the real ROM, 0 skipped                                                                                                                                |
+| `snes.sh sdk` — the SDK built from source         | Done 2026-12-10, for a CPU below the shipped binaries' x86-64-v3; its cart is byte-identical to the record, `ae5cb00a…` (see "Building")                                      |
+| `web/emulators/snes.wasm` — the port in a browser | Done 2026-12-10: the served cart 42 698 264 B `ff7bb5a0…`, drawn from `ae5cb00a…`; `emulators:check`, `emulators:pads` and `verifyRecompile` all green (see "In the browser") |
+| Music                                             | Not started (`snesmod`)                                                                                                                                                       |
 
 The engine has **no** hardware includes; the UI has **no** rules. Same boundary as
 `src/game` / `src/ui/cli` in the TypeScript original.
@@ -543,6 +544,61 @@ Two MCP shapes worth knowing, from the same session: a DMA trace must be drained
 capped (20 000 events), because a whole-run trace overflows luna's 16 MiB stdout and kills the
 session; and `decode_sprites()`'s `visible` flag is false for every entry on this cart, so "visible"
 is counted as "entry with a non-zero tile", which is what reproduces the manifests' 64/65.
+
+## In the browser (the served cart)
+
+The web page can run this port: `npm run emulators:build` asks romdev to recompile the ROM
+of record into a wasmcart (`disasm({target:'recompile', emit:'wasmcart', platform:'snes',
+path:'snes/scoundrel.sfc', outputPath:'web/emulators/snes.wasm'})`, hardware a port of
+snes9x), and the page's own host (`src/ui/emulator/host.ts`) instantiates the served bytes.
+Measured 2026-12-10, all on this machine, with the ROM built by `SNES_SDK=v2
+./snes/tools/snes.sh rom` (above):
+
+- **the cart**: 42 698 264 B, sha256 `ff7bb5a026e9472a3a0d67b76d27d22a7410bc9959eef2efdc4e1af0864b3af5`,
+  from `snes/scoundrel.sfc` 262 144 B at `ae5cb00a4f0d…` — the record's hash, unmodified.
+  gzip `-9` gives 1 158 901 B. The cart is a build output and gitignored, like the `.sfc`:
+  the committed artifact is the pin in `web/emulators/manifest.json`.
+- **`npm run emulators:check`** → `CHECK OK: 3 cart(s) match their pin, and the page host
+draws the pinned frame.` The SNES row's measured fields: abiVersion 4, imports 0, exports
+  30, `missing: []`, screen 256x224, `audioSampleRate` 32 040, `peakSample: 0`,
+  `trapped: 0`, `firstOutputFrame: 9`, `msPerFrame: 8.593`, `nonBlack 57 344`, 28 colours,
+  `contentBox` 0,0..255,223 (full-bleed, unlike the Game Gear's 8-px border), and
+  `frameSha256 c5b9c7704821…` equal to the `shippedFrameSha256` the host draws.
+- **the core agrees it is a SNES**: `frame({op:'verifyRecompile', platform:'snes', cart:
+web/emulators/snes.wasm, reference:snes/scoundrel.sfc, auto:true})` → `VERIFIED`,
+  `reasons: []`, `stateIdentical: true`, alignment `offset: 4`, six sampled frames (ref
+  540…3600, cart +4) each `exactPct: 100` over 57 344 of 57 344 pixels, and `differ: 0` in
+  every region compared — wram 131 072, vram 65 536, cgram 512, oam 544, aram 65 536.
+- **`npm run emulators:pads`** → 36 bit runs (12 bits x 3 carts) against a control run on
+  the pinned carts, all matching the record in `scripts/pad_probe.mjs`.
+- **served, not just built**: fetched off the dev server on :4173, the URL, bytes, hash,
+  frame and a driven 300-frame run give `snes emulators/snes.wasm 42698264B
+sha256match=true 256x224 litPixels=57344` — 57 344 lit pixels is every pixel of the frame.
+
+Two findings that only the cart gives, both in the port's terms:
+
+- **the pad**. START is port frame **7** (the same window sweep that reproduces the Game
+  Boy's recorded 8), and the mask is not the port's mask: `1<<0` is the screen's **A**
+  (engage), `1<<1` its **B** (avoid) — the Game Gear's polarity, not the Game Boy's — and
+  the button the help row calls **X** (`ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE`) is the
+  bit `wasmcart.h` names `WC_BTN_Y`, `1<<3`, while the bit it names `WC_BTN_X`, `1<<2`,
+  moves **0 bytes**, as do L, R and SELECT. `handle_input` (`src/ui/snes/ui.c:508-542`)
+  reads `KEY_START`, `KEY_LEFT|KEY_UP`, `KEY_RIGHT|KEY_DOWN`, `KEY_A`, `KEY_X`, `KEY_B` and
+  nothing else, so the page binds `z`, `x`, `c`, the four arrows and Enter and promises the
+  player no other button. START is live mid-room (`new_game()`), which the hint says.
+- **the sound**: the cart is silent because the port has no sound code —
+  `grep -rn "sfx\|SFX\|sound_play\|spc700\|SPC700\|dsp" src Makefile hdr.asm` prints
+  nothing — so `peakSample: 0` and the manifest's `hasAudio: false` are honest, and the fix
+  is an SPC700 driver in this port, not a recompile fix.
+
+What was **not** measured: a browser session (the gates drive the page's host, not Chrome),
+what GitHub Pages sends for these bytes (no egress here; `web/_headers` asks for
+`application/wasm` and the transfer encoding is unconfirmed), a `frame({op:'flash'})` check
+on this cart, the `.wasc` container's size (the build unpacks it and keeps the wasm), a
+second SNES recompile (so "the next build prints the same cart bytes" is a claim the gate
+will make, not one measured twice), and the cart's audio beyond the ring's peak.
+
+The whole record, with every command and the open questions: `../research/wasm-emulators/README.md`.
 
 ## CRT burn-in mitigation
 

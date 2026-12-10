@@ -417,3 +417,84 @@ advanced; the values were read by polling once per frame instead). Also unverifi
 beyond the pinned 16 colours (luna returns 128 words, the pin is 32 bytes), DMA in loop frame 1 (over
 the 20 000-event trace cap, so that frame is not measured), the SDK built at a real `-v3` floor, and
 anything under music.
+
+## Phase 11 - the port is a served cart in the web page (2026-12-10)
+
+The page's console-port menu lists a port only when its cart has a measured `cartSha256` in
+`web/emulators/manifest.json`, so the SNES was a declared stub: the gate reported it, the menu
+did not offer it. This phase makes the menu offer it, by measurement.
+
+- [x] **The cart.** `npm run emulators:build` → `disasm({target:'recompile', emit:'wasmcart',
+platform:'snes', path:'snes/scoundrel.sfc'})` gives `web/emulators/snes.wasm`: 42 698 264 B,
+      sha256 `ff7bb5a026e9472a3a0d67b76d27d22a7410bc9959eef2efdc4e1af0864b3af5`, from the ROM of
+      record 262 144 B at `ae5cb00a4f0d…` - the record's hash, unmodified, so no cartridge of this
+      port moves: the bytes of this commit are the manifest, the probes, the key table, the tests
+      and the docs. `gzip -9 -c` of the cart: 1 158 901 B (measured here; what Pages sends is not
+      measured). Nothing is installed: the recompile is romdev's, the ROM came from
+      `SNES_SDK=v2 ./snes/tools/snes.sh rom` (Phase 10).
+- [x] **The pin is the change.** `node scripts/emulator-carts.mjs --only=snes --manifest`, run on
+      the build that produced those bytes, filled `carts[2]`'s measured fields and appended the
+      `served` entry (label SNES, 256x224, `audioSampleRate` 32 040, `hasAudio: false`). It is the
+      one committed artifact: `web/emulators/*.wasm` is gitignored, as the `.sfc` is.
+- [x] `npm run emulators:check` on this tree → `CHECK OK: 3 cart(s) match their pin, and the page
+host draws the pinned frame.` - the page's own host (`src/ui/emulator/host.ts`) instantiating
+      the served bytes. SNES fields: abiVersion 4, imports 0, exports 30, `missing: []`,
+      `peakSample: 0`, `trapped: 0`, `firstOutputFrame 9`, `msPerFrame 8.593`, `nonBlack 57 344`,
+      28 colours, `contentBox` 0,0..255,223 (full-bleed - the SNES panel has no black margin, unlike
+      the Game Gear's 8 px), and `frameSha256 c5b9c7704821…` equal to the `shippedFrameSha256`.
+- [x] **The core agrees it is a SNES.** `frame({op:'verifyRecompile', platform:'snes',
+cart:web/emulators/snes.wasm, reference:snes/scoundrel.sfc, auto:true})` → `VERIFIED`,
+      `reasons: []`, `stateIdentical: true`, alignment `offset: 4` (`refSettle 5 - cartSettle 1 -
+cartWarmup 0`), six sampled frames from ref 540 to ref 3600 (cart +4) each `exactPct: 100`
+      over 57 344 of 57 344 px, `mismatchedPx: 0`, and `differ: 0` in wram 131 072, vram 65 536,
+      cgram 512, oam 544, aram 65 536.
+- [x] **The pad is its own table, measured on the served cart.** `scripts/pad_probe.mjs` grew to all
+      12 `WC_BTN_*` bits (the handhelds' `x`/`y`/`l`/`r` had never been driven; they measure 0 and
+      are recorded as such) and a `START_AT.snes`, `MEASURED.snes` and a `PortPad`. `START_AT.snes`
+      is **7**, from a sweep of the START window - the same command reproduces the Game Boy's
+      recorded 8. The face bits come off the frame, not the header: `1<<0` is the screen's **A**
+      (13 479 bytes; engages), `1<<1` its **B** (11 979, and rows 8..13 are its `HEALTH`/`DECK` line) - the Game Gear's polarity, not the Game Boy's - and the button the help row calls **X**
+      (`ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE`) is the bit `wasmcart.h` names `WC_BTN_Y`
+      (`1<<3`, 13 684 bytes), while the bit it names `WC_BTN_X` (`1<<2`) moves **0 bytes**, as do L,
+      R and SELECT. `handle_input` (`src/ui/snes/ui.c:508-542`) reads no other key, so the page binds
+      `z`, `x`, `c`, the four arrows and Enter and promises nothing else; START is live mid-room
+      (`new_game()`), 13 333 bytes, so the hint says "mid-room too". `node scripts/pad_probe.mjs
+--check` → `CHECK OK: 36 bit runs against the control on 3 pinned carts match the record; 16
+of them move no byte of the frame at all.`
+- [x] **Teeth, measured by reversing the fix** (each restored afterwards): one byte of a lie about
+      the SNES weapon bit (13 684 → 13 683) exits 1 naming `snes y`; `START_AT.snes` 7 → 12 exits 1
+      with 8 problems; the face bits swapped in `src/ui/emulator/pads.ts` fails
+      `tests/emulator-pads.test.ts` (1 of 24). `START_AT.snes` 7 → 8 **passes**, because the control
+      run holds START too and a table of differences cancels a shift both runs share - so the gate
+      pins that count to a few frames and no further, which is written where a reader will find it.
+- [x] **Served, not just built.** Re-measured on the dev server at :4173 through the page's own
+      host: `snes emulators/snes.wasm 42698264B sha256match=true 256x224 litPixels=57344` - 57 344
+      lit pixels is every pixel of the frame, the same fact as the `contentBox`. The two handheld
+      rows reproduce their 2026-12-09 counts (19 711, 41 119). `curl -sI` on the carts:
+      `content-type: application/wasm`, and no `content-encoding`, so the gzip column in the research
+      doc is a local `gzip -9 -c`, not a transfer.
+- [x] `npm run check` on the final tree → exit 0, **237 tests in 15 files** (`tests/emulator-pads.test.ts`
+      24, `tests/web-scale.test.ts` 21; the SNES entered the scale file as data - its test count is
+      21 before and after - while the pad file gained the SNES bit and hint assertions).
+- [x] **A dead citation retired.** `research/wasm-emulators/README.md` cited
+      "`snes/MENTAL_MODEL.md:205`" for 814 464 B of wasm / 140 356 B of `.wasc`. No such file is in
+      the tree (`git ls-files '*MENTAL_MODEL*'` names only the Game Boy's and the Game Gear's), the
+      sentence arrived in `9224c38` (2026-12-09), and the cart measured here is 52x the quoted
+      figure. The claim that the port's hand-written 65816 lives at `snes/src/engine/*.s` is stale
+      too - `snes/src` is two `.c` files, the assembly is `hdr.asm`, `cards_data.asm`,
+      `dungeon_data.asm`. Both are deleted, and the SNES's recompile statement now cites the copy
+      romdev bundles.
+- [x] **Why the cart is silent, in the port's terms.** `grep -rn "sfx\|SFX\|sound_play\|spc700\|SPC700\|dsp"
+src Makefile hdr.asm` (from `snes/`) prints **nothing** - `snes/src` is `ui/snes/main.c` and
+      `ui/snes/ui.c`. So `peakSample: 0` is not a recompile defect: this port has no sound to lose,
+      and the fix is an SPC700 driver here. Recorded in `snes/README.md` "In the browser" and in the
+      research doc's follow-ups.
+
+Not measured by this phase: a browser session (the gates drive the page's host, not Chrome), what
+GitHub Pages sends for 42.7 MB (this sandbox has no egress, so the transfer encoding and the
+deployed `Content-Type` are unconfirmed), a `frame({op:'flash'})` check on this cart, the `.wasc`
+container's size (the build unpacks it and keeps the wasm), a second SNES recompile by hand - so
+"the next build prints the same cart bytes" is a claim `--check` will make on CI's run, not one
+measured twice - the cart's audio beyond the ring's peak, and the weapon help row itself: the runs
+that measured `1<<3` never printed `X FIGHT WITH WEAPON`, because the cursor was not on a usable
+monster, so that row's meaning is read from `ui.c`, not from a screenshot.

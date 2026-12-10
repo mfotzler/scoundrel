@@ -4,14 +4,16 @@
 ports speak to their own silicon. Could the page run a port inside an emulator instead,
 what would that emulator cost to ship, and what does the page have to do to drive it?
 
-**Answer, as of this writing:** yes, for two of the three ports, and cheaply enough to
-ship. A cart is one `.wasm` file with no dependencies at all — 1.9 MB for the Game Boy
-and 4.6 MB for the Game Gear, 254 KB and 574 KB over the wire — and a page can drive it
-in about forty lines. What the browser cannot do yet is make any sound. The SNES port is
-declared in the manifest as a stub awaiting its first pin: its C compiles only under
-816-tcc, the 65816 compiler inside PVSnesLib, which no container on this machine runs (the
-measured reason is below), so the deploy workflow builds that ROM in the port's own
-container and the gate measures the cart there.
+**Answer, as of this writing:** yes, for all three ports. A cart is one `.wasm` file with
+no dependencies at all — 1.9 MB for the Game Boy and 4.6 MB for the Game Gear, 254 KB and
+574 KB compressed, and 42.7 MB for the SNES, 1.16 MB compressed — and a page can drive it
+in about forty lines. The SNES cart is the one that is not cheap: 23 times the Game Boy's
+bytes on disk (4.5 times it compressed) and 8.6 ms of measured CPU per frame against the
+Game Boy's 1.1 ms, on a 60 fps budget of 16.7 ms, so it is a slower download and a
+hotter page. What the browser cannot do yet is make any sound, on any of the three. The
+SNES port's cart is pinned and served as of 2026-12-10; its ROM comes from the port's own
+container (`snes/tools/snes.sh sdk` builds the SDK's tools for this CPU, the section
+below), and the deploy workflow builds the ROM there and the gate measures the cart.
 
 Every number below about a cart's bytes came from `scripts/emulator-carts.mjs`, which is
 the re-runnable measurement and the gate: `node scripts/emulator-carts.mjs --check`. The
@@ -29,28 +31,34 @@ is written under: a number with no command is not a measurement.
 A cart is the output of romdev's **static recompilation**: `disasm({target:'recompile',
 emit:'wasmcart', platform, path, outputPath})` turns a whole ROM into a wasmcart whose
 hardware is the port's real emulator core, compiled to Web Assembly (gambatte for Game
-Boy, Genesis Plus GX for Game Gear) and driven by a WAT-compiled 68000/Z80 interpreter.
-Both port mental models already say this is the intended path
-(`gb/MENTAL_MODEL.md:366`, `gamegear/MENTAL_MODEL.md:204`); this work is the first time
-the project has actually done it.
+Boy, Genesis Plus GX for Game Gear, snes9x for the SNES) and driven by a WAT-compiled
+68000/Z80 interpreter. Both handheld mental models already say this is the intended path
+(`gb/MENTAL_MODEL.md:366`, `gamegear/MENTAL_MODEL.md:204`). The SNES's says it too, in the
+copy romdev bundles: `node_modules/romdevtools/src/platforms/snes/MENTAL_MODEL.md:319-322`,
+"SNES ROMs can be recompiled whole into a wasmcart … The cart's hardware is a port of
+snes9x, the reference core … verified against with `frame({op:'verifyRecompile', cart,
+reference})`". This document used to cite a repo file, `snes/MENTAL_MODEL.md:205`, for the
+same claim; that file does not exist (see the container section), and the SNES cart is
+built here as of 2026-12-10.
 
-What the page has to satisfy is wasmcart's ABI v4, measured off both carts:
+What the page has to satisfy is wasmcart's ABI v4, measured off all three carts:
 
-|             | Game Boy | Game Gear |
-| ----------- | -------- | --------- |
-| exports     | 24       | 33        |
-| **imports** | 0        | 0         |
+|             | Game Boy | Game Gear | SNES |
+| ----------- | -------- | --------- | ---- |
+| exports     | 24       | 33        | 30   |
+| **imports** | 0        | 0         | 0    |
 
 Zero imports is the important row: the cart needs no JavaScript helper, so a page can
 `fetch` it, `WebAssembly.instantiate` it with an empty import object, and be a complete
-host. Both carts declare `flags: 0` and `gpu_api: 0` — a plain 2D RGBA framebuffer, no
-WebGL/WebGPU pass, no pointer/wheel/keys channels.
+host. All three carts declare `flags: 0` and `gpu_api: 0` — a plain 2D RGBA framebuffer,
+no WebGL/WebGPU pass, no pointer/wheel/keys channels. The SNES cart is the same shape as
+the other two, which is the whole reason the page needed no new channel for it.
 
 The four things a host must do every frame, measured rather than assumed:
 
 - **the clock**: `wc_get_info()` gives `time_ptr`; the host writes 20 bytes there
   (`time_ms` f64, `delta_ms` f64, `frame` u32) before each `wc_render()`. A cart seeded
-  from the frame counter (both of ours are) reads it.
+  from the frame counter (all three of ours are) reads it.
 - **the pads**: 20 bytes per player at `input_ptr`, in the `WC_BTN_*` bitmask — not the
   port's own `GB_PAD_*` bits. The Game Boy port spells START as `0x08` in
   `gb_shim.h`; the ABI spells it `1 << 6`. Getting this wrong is silent.
@@ -58,23 +66,35 @@ The four things a host must do every frame, measured rather than assumed:
 - **the pixels**: `width × height × 4` bytes at `fb_ptr`, top-down RGBA. Game Boy is
   160×144; Game Gear is 256×192 _including its border_ — measured: the drawn content
   starts at x=8 (`contentBox.minX`), so the 8-pixel black left border is the cart's,
-  and cropping is a page choice, not the port's.
+  and cropping is a page choice, not the port's. The SNES is 256×224 with
+  `contentBox.minX: 0` and `maxX: 255` — full-bleed, nothing to crop.
 
-Both entries are in `web/emulators/manifest.json`, which is generated from the carts by
-the same script that checks them.
+All three entries are in `web/emulators/manifest.json`, which is generated from the carts
+by the same script that checks them.
 
 ## What it costs to ship
 
-|                 | bytes     | over the wire (gzip -9) | first frame with picture | ms/frame on this machine |
-| --------------- | --------- | ----------------------- | ------------------------ | ------------------------ |
-| `gb.wasm`       | 1 867 995 | 253 679                 | 1                        | 1.08                     |
-| `gamegear.wasm` | 4 614 274 | 574 150                 | 20                       | 1.68                     |
+|                 | bytes      | compressed (`gzip -9`) | first frame with picture | ms/frame on this machine |
+| --------------- | ---------- | ---------------------- | ------------------------ | ------------------------ |
+| `gb.wasm`       | 1 866 015  | 254 486                | 1                        | 1.119                    |
+| `gamegear.wasm` | 4 614 274  | 574 150                | 20                       | 1.766                    |
+| `snes.wasm`     | 42 698 264 | 1 158 901              | 9                        | 8.593                    |
+
+All three rows re-measured 2026-12-10 on the bytes `node scripts/emulator-carts.mjs
+--check` pins (the Game Boy's row was 1 867 995 / 253 679 here, from an older cart — the
+`gb.wasm` on disk is 1 866 015 B, and the 1 980 B shrink is recorded, unexplained, in the
+CI section's served-bytes paragraph). The "compressed" column is `gzip -9 -c <file> |
+wc -c` measured here, not a transfer observed off Pages: this sandbox has no egress, so
+what GitHub Pages actually sends is the follow-up the CI section names. The frame column
+and the ms/frame column are the gate's own fields (`firstOutputFrame`, `msPerFrame`) from
+the same run.
 
 For comparison the whole web frontend is a few tens of kilobytes, so a cart is the
-dominant download by two orders of magnitude. Both are served `Content-Type:
+dominant download by two orders of magnitude. All three are served `Content-Type:
 application/wasm` (see `scripts/serve-web.mjs`) and are cacheable forever by content
 hash if the page asks. The Game Gear cart's first picture arrives at frame 20 — the core
-boots the logo screen first — while the Game Boy cart draws at frame 1.
+boots the logo screen first — while the Game Boy cart draws at frame 1 and the SNES at
+frame 9.
 
 The container romdev actually returns is a `.wasc` (a ZIP of the wasm): 271 351 B and
 593 583 B respectively. `build-emulators.mjs` unpacks it itself rather than asking for
@@ -82,16 +102,29 @@ the wasm inline — the ZIP's header puts the compressed and uncompressed sizes 
 +18 and +22, the entry name length as u16 at +26 and the name from +30, and those offsets
 read back as exactly the byte counts the recompile reports on both carts. Serving the
 `.wasc` and inflating in JS would be ~1 MB smaller over the wire for Game Gear than the
-raw wasm with gzip; not worth it for these sizes, recorded in case it is one day.
+raw wasm with gzip; not worth it for these sizes, recorded in case it is one day. The
+SNES cart's `.wasc` size is **not** in that pair — the build unpacks it and keeps only
+the wasm, and the temp `.wasc` was not measured, so nothing here says how big it is;
+gzip -9 of the raw wasm (1 158 901 B) is the only compressed SNES number on this page.
+
+The size gap, as measured: `42 698 264 / 1 866 015` is 23× the Game Boy's file raw and
+4.5× compressed. Per byte the SNES cart is the most compressible of the three — gzip
+shrinks it 36.8×, against 7.3× for the Game Boy and 8.0× for the Game Gear — so most of
+those 42.7 MB are repetitive bytes. What they are is not measured here: no section,
+symbol map or size breakdown of the SNES cart was taken.
 
 ## The cart bytes are reproducible, and pinned
 
 `build-emulators.mjs` runs the recompile in a fresh process with a fresh server, and
 the bytes come back identical — twice for the Game Boy (`2eb27581…` both times), and
 matching the cart this session produced by hand for the Game Gear (`473295b3…`, 20.6 s
-for the whole cart). So `cartSha256` is a real pin, not a tripwire: CI must produce
-those bytes. The frame hash is pinned beside it as the behavioural one. Reading a drift
-is then mechanical:
+for the whole cart). The SNES cart is the third case: the build that produced
+`ff7bb5a0…` (42 698 264 B) is the one `node scripts/emulator-carts.mjs --only=snes`
+measured on 2026-12-10, and `--check` reproduces that hash from the bytes on disk; the
+recompile has not been run twice on the SNES target, so "the next build prints the same
+SNES bytes" is a claim `--check` will make, not one this paragraph has measured. So
+`cartSha256` is a real pin, not a tripwire: CI must produce those bytes. The frame hash
+is pinned beside it as the behavioural one. Reading a drift is then mechanical:
 
 | drift                           | meaning                                                                |
 | ------------------------------- | ---------------------------------------------------------------------- |
@@ -99,8 +132,20 @@ is then mechanical:
 | `cartSha256`, not `frameSha256` | the toolchain or the recompile's options changed                       |
 | `frameSha256`                   | behaviour changed — the game the browser would run is a different game |
 
-The GB and GG cart hashes below are therefore both the ones CI will reproduce
+The three cart hashes below are therefore all the ones CI will reproduce
 (`node scripts/emulator-carts.mjs --check` is what says so).
+
+| port       | ROM of record (sha256, bytes) | cart (sha256, bytes)       | pinned frame (sha256) |
+| ---------- | ----------------------------- | -------------------------- | --------------------- |
+| `gb`       | `bd0f4c7b1a10…` 32 768        | `734bfb5923d3…` 1 866 015  | `f04f2d8ec3ab…`       |
+| `gamegear` | `1af2676e08ea…` 32 768        | `473295b3465d…` 4 614 274  | `7c3bae6d424d…`       |
+| `snes`     | `ae5cb00a4f0d…` 262 144       | `ff7bb5a026e9…` 42 698 264 | `c5b9c7704821…`       |
+
+Read from the manifest on 2026-12-10 by the same `--check` run. The SNES ROM hash is the
+one `research/common-library/04-migration.md:10` records, and `SNES_SDK=v2
+./snes/tools/snes.sh rom` printed it on this machine at `0713d15` (see the container
+section), so the cart's pin sits on a ROM that has been built here, not on a CI-only hash
+the way the two handheld pins do.
 
 ## Proof the emulated port is the port
 
@@ -118,52 +163,103 @@ Verified against the reference core with `frame({op:'verifyRecompile', auto:true
   Game Gear core exposes no debug fields (`state: null`, `stateIdentical: null`), so
   the picture is the whole evidence there; the ROM hash in the manifest closes the
   loop back to `GAMEGEAR_TASKS.md`'s pinned `1af2676e…`.
+- **SNES**, measured 2026-12-10 with `frame({op:'verifyRecompile', platform:'snes',
+cart:'web/emulators/snes.wasm', reference:'snes/scoundrel.sfc', auto:true})` — the
+  served cart (`ff7bb5a0…`) against the reference core on the record ROM
+  (`ae5cb00a…`): `VERIFIED`, `verified: true`, `reasons: []`, and **`stateIdentical:
+true`** — the cart's own debug state matches snes9x's. The alignment is
+  `offset: 4`, `computedOffset: 4` from `refSettleFrames 5 − cartSettleFrames 1 −
+cartWarmupFrames 0`, the same 4-frame shape the Game Boy's verification needed. The
+  auto schedule sampled six frames from ref 540 to ref 3600 (cart 544…3604) and every
+  one reports `exactPct: 100`, `exactPx 57 344` of `totalPx 57 344`, `mismatchedPx: 0`;
+  every memory region compared at those frames reports `differ: 0` — `wram` 131 072 B,
+  `vram` 65 536 B, `cgram` 512 B, `oam` 544 B, `aram` 65 536 B. The tool also ran its must-fail controls at ref 3600 — the
+  cart's VRAM zeroed, and the reference driven with the wrong input — and wrote both
+  frames; this paragraph did not read their verdict fields, so they are evidence the
+  schedule included them, not a number claimed here. The evidence PNGs of that
+  run are in `/tmp/romdev-verify/snes/`; the earlier run's are kept in
+  `/tmp/opencode/verify-snes/`. What this did **not** measure: audio. The run's probe
+  reports SPC700 samples generated (`nspc 2 066 279`, `nsamples 290 476` at ref 540 —
+  the tool does not say which side of the comparison that probe is read from), while the
+  served cart's own audio ring measures `peakSample: 0`, so a silent cart is not an
+  unemulated APU. That is the same gap the sound section records for the other two
+  ports, and it is not measured further here.
 
 The manifest carries those hashes as pins, and `--check` is the acceptance test: it
 fails when a cart no longer matches them, when it needs an import, when it asks for a
 GPU, or when it draws nothing in 600 frames.
 
-## One page, two different pads
+## One page, three different pads
 
-A mask is 12 bits and the same 12 bits go into both carts, so the tempting design is one
+A mask is 12 bits and the same 12 bits go into every cart, so the tempting design is one
 key table. Measured, it is wrong: **the two face bits are the opposite way round on the
-two cores**, and one bit the Game Boy answers is one the Game Gear does not have.
+two handheld cores**, one bit the Game Boy answers is one the Game Gear does not have, and
+on the SNES the bit the header calls X is a bit the cartridge does not answer at all,
+while the bit it calls Y is the button the screen names X.
 
-`scripts/pad_probe.mjs` is the measurement. It drives the two carts through the page's own
+`scripts/pad_probe.mjs` is the measurement. It drives the carts through the page's own
 host (`openCart` in `src/ui/emulator/host.ts`, so `npm run build` first), never through a
 core romdev loads, because the question is what a player of this page does. Each run presses
 START at the title, plays to frame 120, and holds one bit for three frames at frame 90;
 the control is the identical run with no bit held. Both runs re-instantiate the cart, so
 they are at the same frame of the same room — the only comparison that can work, since
 the screen animates itself (the cursor blinks, the cards deal over several frames). What is
-read is the count of RGBA bytes that differ, grouped by screen row. On 2026-12-09, against
-`web/emulators/gb.wasm` `734bfb59…` (1 866 015 B) and `web/emulators/gamegear.wasm`
-`473295b3…` (4 614 274 B):
+read is the count of pixels whose red byte differs from the control, grouped by screen row.
+Twelve bits per cart (`WC_BTN_A` through `WC_BTN_RIGHT`, including the `x`/`y`/`l`/`r` the
+handhelds had not been driven with) and one control per cart, so 36 runs. The handheld rows
+are the 2026-12-09 record and reproduce byte for byte on 2026-12-10; every `snes` row and
+the four bits the handhelds had never been given are from 2026-12-10, against
+`web/emulators/gb.wasm` `734bfb59…` (1 866 015 B), `web/emulators/gamegear.wasm`
+`473295b3…` (4 614 274 B) and `web/emulators/snes.wasm` `ff7bb5a0…` (42 698 264 B):
 
-| bit          | Game Boy                                                                                                         | Game Gear                                                                                                                                 |
-| ------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `1 << 0`     | its B: avoids. 829 bytes at rows 16..22, 48..54, 56..71, 96..102, 104..110; the card prints `THE ROOM WINS FAST` | its B1: engages. 1 496 bytes at rows 24..30, 64..103, 112..118, 120..126, 128..134; `ENGAGED: 5H 7S HITS YOU FOR 3`, health 20/20 → 17/20 |
-| `1 << 1`     | its A: engages. 1 272 bytes at rows 0..6, 40..79, 88..94, 96..102, 104..110                                      | its B2: avoids. 1 061 bytes at rows 40..46, 72..78, 80..95, 120..126, 128..134                                                            |
-| `1 << 6`     | START: deals a game at the title; held mid-room it moves 0 bytes                                                 | same                                                                                                                                      |
-| `1 << 7`     | its SELECT: 230 bytes at rows 80..86, printing `FIGHT WITH WEAPON`                                               | **0 bytes** — no row of the frame moves                                                                                                   |
-| `1 << 8`     | the cursor box: 224 bytes at rows 40..47 and 72..79                                                              | its weapon switch: 228 bytes at rows 104..110                                                                                             |
-| `1 << 9`     | the cursor box: 224 bytes, as `1 << 8`                                                                           | **0 bytes**                                                                                                                               |
-| `1 << 10/11` | the cursor box: 224 bytes                                                                                        | the cursor box: 224 bytes at rows 65..72 and 97..104                                                                                      |
+| bit          | Game Boy                                                                                                         | Game Gear                                                                                                                                 | SNES                                                                                                                                                                                                                                                                                                            |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `1 << 0`     | its B: avoids. 829 bytes at rows 16..22, 48..54, 56..71, 96..102, 104..110; the card prints `THE ROOM WINS FAST` | its B1: engages. 1 496 bytes at rows 24..30, 64..103, 112..118, 120..126, 128..134; `ENGAGED: 5H 7S HITS YOU FOR 3`, health 20/20 → 17/20 | its A: engages. 13 479 bytes at rows 34, 36..91, 93, 111..118, 135..141, 183..190, 199..206 — the card band, the cursor box, text row 23 and the message row                                                                                                                                                    |
+| `1 << 1`     | its A: engages. 1 272 bytes at rows 0..6, 40..79, 88..94, 96..102, 104..110                                      | its B2: avoids. 1 061 bytes at rows 40..46, 72..78, 80..95, 120..126, 128..134                                                            | its B: avoids. 11 979 bytes at rows 8..13, 34, 36..91, 93, 111..125, 135..141, 199..206 — and rows 8..13 are its `HEALTH`/`DECK` line, which is the line an avoid moves                                                                                                                                         |
+| `1 << 2`     | **0 bytes**                                                                                                      | **0 bytes**                                                                                                                               | **0 bytes** — `wasmcart.h` names this `WC_BTN_X`, and the page binds no key to it: `handle_input` (`snes/src/ui/snes/ui.c:508-542`) reads `KEY_START`, `KEY_LEFT                                                                                                                                                | KEY_UP`, `KEY_RIGHT | KEY_DOWN`, `KEY_A`, `KEY_X`, `KEY_B`and nothing else, so`KEY_Y`, `KEY_L`, `KEY_R`and`KEY_SELECT` have no reader in the port and measure 0 here |
+| `1 << 3`     | **0 bytes**                                                                                                      | **0 bytes**                                                                                                                               | the screen's **X**: fights with the equipped weapon. 13 684 bytes at rows 34, 36..91, 93, 199..206 — the card band and the message row. `wasmcart.h` calls the bit `WC_BTN_Y`; the help row is `ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE` (that run did not print it: it needs the cursor on a usable monster) |
+| `1 << 4`/`5` | **0 bytes** each                                                                                                 | **0 bytes** each                                                                                                                          | **0 bytes** each — the SNES's L and R answer nothing                                                                                                                                                                                                                                                            |
+| `1 << 6`     | START: deals a game at the title; held mid-room it moves 0 bytes                                                 | same                                                                                                                                      | START, and it is **live mid-room**: 13 333 bytes at rows 34, 36..91, 93, 111..118, 135..141, because `handle_input` calls `new_game()` on it at any time, so a new hand is dealt into the same screenshot window                                                                                                |
+| `1 << 7`     | its SELECT: 230 bytes at rows 80..86, printing `FIGHT WITH WEAPON`                                               | **0 bytes** — no row of the frame moves                                                                                                   | **0 bytes** — SELECT moves nothing, so the page promises it to no one                                                                                                                                                                                                                                           |
+| `1 << 8`     | the cursor box: 224 bytes at rows 40..47 and 72..79                                                              | its weapon switch: 228 bytes at rows 104..110                                                                                             | cursor −1: 12 503 bytes at rows 34, 36..91, 93, 96..111, 121..125, 136..138 — byte-identical to `1 << 10`                                                                                                                                                                                                       |
+| `1 << 9`     | the cursor box: 224 bytes, as `1 << 8`                                                                           | **0 bytes**                                                                                                                               | cursor +1: 12 699 bytes at rows 34, 36..91, 93, 96..111, 121..125, 135..141 — byte-identical to `1 << 11`                                                                                                                                                                                                       |
+| `1 << 10/11` | the cursor box: 224 bytes                                                                                        | the cursor box: 224 bytes at rows 65..72 and 97..104                                                                                      | cursor −1 / +1, the same two counts as `1 << 8` / `1 << 9`                                                                                                                                                                                                                                                      |
 
 The Game Boy's four arrows are byte-for-byte the same because its `handle_input` reads
 UP with LEFT and DOWN with RIGHT; the Game Gear reads only LEFT and RIGHT, so only
 those two move its cursor, UP is its weapon switch (`gamegear/src/ui/gg/play.c` reads
-`PAD_UP`) and DOWN is dead. The Game Gear's rows sit about 24 px lower because its
-layout does. Nothing in a header predicts any of this — `wasmcart.h` names bit 0
-`WC_BTN_A`, `gb/gb_shim.h` names A `0x01`, and `gamegear/src/ui/gg/gg_shim.h` names
-B1 `0x10` — each core re-maps the mask into its own device's button order, and those
-orders differ. So `src/ui/emulator/pads.ts` holds one table per port, and the key hint
-the page shows is per-port too: `z` engages on one cartridge and avoids on the other,
-and a line promising SELECT to a Game Gear player promises a button that hardware has
-not got. The wording comes from the cartridges' own help rows (`gb/src/ui/gb/screen.c:575`
-`A ENGAGE  B AVOID`, `SEL WEAPON`; `gamegear/src/ui/gg/screen.c:631` `B1 ENGAGE  B2
-AVOID`, `UP WEAPON`), the only names for those actions both the screen and the page
-use.
+`PAD_UP`) and DOWN is dead. The SNES reads both pairs, in the same shape as the Game Boy
+(`KEY_LEFT`/`KEY_UP` share the −1 branch, `KEY_RIGHT`/`KEY_DOWN` the +1 branch), which is
+why `1 << 8` and `1 << 10` are byte-identical and `1 << 9` and `1 << 11` are byte-identical
+— and why the two pairs are **not** identical to each other (12 503 against 12 699):
+−1 and +1 leave the cursor on different cards. The SNES's every-live-bit 12–13 k counts
+are not a 13 k pixel effect of one keypress: a state change redraws the whole card band
+(rows 34, 36..91, 93 of 224), so the band is in every row list. The Game Gear's rows sit
+about 24 px lower than the Game Boy's because its layout does. Nothing in a header predicts any of this —
+`wasmcart.h` names bit 0 `WC_BTN_A`, `gb/gb_shim.h` names A `0x01`, and
+`gamegear/src/ui/gg/gg_shim.h` names B1 `0x10` — each core re-maps the mask into its own
+device's button order, and those orders differ. So `src/ui/emulator/pads.ts` holds one
+table per port, and the key hint the page shows is per-port too: `z` engages on one
+cartridge and avoids on the other, a line promising SELECT to a Game Gear player promises
+a button that hardware has not got, and on the SNES the weapon key is `c` because the bit
+the header calls X moves 0 bytes while the bit it calls Y is the one the screen calls X.
+`1 << 2`, `1 << 4`, `1 << 5` and `1 << 7` are bound on no port, which is the point: the
+hint promises no button the cartridge does not answer. The wording comes from the
+cartridges' own help rows (`gb/src/ui/gb/screen.c:575` `A ENGAGE  B AVOID`, `SEL WEAPON`;
+`gamegear/src/ui/gg/screen.c:631` `B1 ENGAGE  B2 AVOID`, `UP WEAPON`;
+`snes/src/ui/snes/ui.c:366` `A ENGAGE   B AVOID   START NEW`, `:362` `X FIGHT WITH
+WEAPON: %d DAMAGE`), the only names for those actions both the screen and the page use.
+
+The START frame is measured per port the same way for all three: step a title-screen run
+one frame at a time and take the first frame whose picture differs. That sweep gives 8 for
+the Game Boy (the record's number, so the method reproduces the record), 24 for the Game
+Gear and **7** for the SNES, measured 2026-12-10. The seed is the LCG's state at the frame
+START lands on, so the count is part of the measurement, not tuning. What the gate can see
+of it, measured the same day by reversing it: `START_AT.snes` set five frames late (7 → 12) fails with 8 drifting rows, because every run is then dealt a different hand at a
+different frame; set one frame late (7 → 8) it passes, because the control holds START too
+and a deal one frame on is the same hand at the same distance from frame 120. So `--check`
+pins this count to a few frames and no further — a table of differences between two runs
+cancels a shift both runs share, and the exact frame belongs to the sweep, not to the gate.
 
 The Game Boy's SELECT has no key beside the letter row that a real keyboard has free,
 so it is bound to **right Shift** and the hint says "right Shift" rather than "Shift":
@@ -173,13 +269,26 @@ will not say the side of (a phone's on-screen keyboard has one) is accepted, sin
 refusing it would make the weapon toggle unreachable on the devices with no other way
 to reach it.
 
-What this did **not** measure: any sound (see the section below), the SNES port (no
-cart pinned, so nothing about its face buttons is asserted — `bitFor('snes', …)` falls
-back to the unmeasured table), and the browser's own key events, which are unit-tested
-against `padKey` rather than driven in a browser. `node scripts/pad_probe.mjs --check` is the gate: it fails when a bit moves a different part
+Two things make a SNES run readable at all, both measured 2026-12-10 on the served cart:
+two control runs with no bit held are **byte-identical over 120 frames**, so the cart is
+deterministic under the page's host and a pressed-vs-control diff is signal; and `1 << 8`
+first differs from the control at frame 91, one frame after the hold begins, with 37 509
+RGBA bytes moved by frame 120 — the effect is the press, not the clock.
+
+What this did **not** measure: any sound (see the section below), and the browser's own key
+events, which are unit-tested against `padKey` rather than driven in a browser. The SNES
+rows were also not read as text on a screen — the row lists were mapped to the panel's own
+text rows by reading `snes/src/ui/snes/ui.c`, not by OCR of a screenshot, and the weapon
+line (`X FIGHT WITH WEAPON: %d DAMAGE`) was never printed in the runs that measured
+`1 << 3`, because the cursor was not on a usable monster.
+`node scripts/pad_probe.mjs --check` is the gate: it fails when a bit moves a different part
 of the screen than the record in that file says, when a served cart has no record at all, or
 when the cart on disk is not the bytes `web/emulators/manifest.json` pins — so the table cannot
-drift away from the artifact it measured quietly. The frame counts (`START_AT`, `HOLD_AT`,
+drift away from the artifact it measured quietly. Its teeth were measured the same day, on
+this tree: one pixel of a lie about the SNES's weapon bit (13 684 → 13 683) exits 1 with
+`snes y: measured 13 684 bytes rows […], the record says 13683 rows […]`; `START_AT.snes`
+7 → 12 exits 1 with 8 problems; the SNES face bits swapped in `pads.ts` fails
+`tests/emulator-pads.test.ts` (1 of 24 tests). The frame counts (`START_AT`, `HOLD_AT`,
 `TOTAL`) are part of the measurement, not tuning: the seed is the LCG's state at the frame
 START lands on, so a different count is a different room and different numbers.
 
@@ -237,8 +346,8 @@ takes.` and, when the player asked for more than the room takes,
   is as large as this screen takes and which keys change it.
 
 The arithmetic can be asked directly about a room. The compiled module, given the frames
-the on-disk manifest describes — 160x144 for gb, 256x192 for gamegear — and three named
-rooms:
+the on-disk manifest describes — 160x144 for gb, 256x192 for gamegear, 256x224 for snes —
+and three named rooms:
 
 ```console
 $ node --input-type=module -e '
@@ -262,7 +371,15 @@ gb 776x476 3x (480x432 px): the largest this screen takes
 gamegear 366x520 1x (256x192 px): the largest this screen takes
 gamegear 1416x800 4x (1024x768 px): the largest this screen takes
 gamegear 776x476 2x (512x384 px): the largest this screen takes
+snes 366x520 1x (256x224 px): the largest this screen takes
+snes 1416x800 3x (768x672 px): the largest this screen takes
+snes 776x476 2x (512x448 px): the largest this screen takes
 ```
+
+(the last three lines added on 2026-12-10, the same command, with the SNES entry in the
+manifest: the 256x224 frame takes 1x on a phone — a second copy of 256 does not fit
+across 366 — and 3x, not 4x, on a 1440-wide desktop, because 224 into 800 is 3.57 and
+the height binds before the width does.)
 
 and `tests/web-scale.test.ts` asserts those same answers, reads its frame sizes out of
 that manifest rather than writing them here — the test fails if the manifest ever names
@@ -270,13 +387,13 @@ another frame — and sweeps a grid of rooms from 120x100 to 2400x1400, stepping
 53, checking every answer is whole, at least 1x, never above the ceiling, and when it
 is above 1x actually fits the room it was chosen for. Measured 2026-12-10:
 
-| room                                           | Game Boy 160x144 | Game Gear 256x192                                                             |
-| ---------------------------------------------- | ---------------- | ----------------------------------------------------------------------------- |
-| 366x520 (a 390-wide phone's content width)     | 2x, 320x288      | 1x, 256x192 — no second copy of 256 fits across 366                           |
-| 776x476                                        | 3x, 480x432      | 2x, 512x384                                                                   |
-| 1416x800 (a 1440-wide desktop's content width) | 5x, 800x720      | 4x, 1024x768 — height is what binds both                                      |
-| 120x90                                         | 1x               | 1x — a frame too big for the room is drawn too big, rather than at a fraction |
-| 3000x2000                                      | 6x, the ceiling  | 6x, the ceiling                                                               |
+| room                                           | Game Boy 160x144 | Game Gear 256x192                                                             | SNES 256x224                                                         |
+| ---------------------------------------------- | ---------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| 366x520 (a 390-wide phone's content width)     | 2x, 320x288      | 1x, 256x192 — no second copy of 256 fits across 366                           | 1x, 256x224 — the same 256, and 224 into 520 is 2.32, so width binds |
+| 776x476                                        | 3x, 480x432      | 2x, 512x384                                                                   | 2x, 512x448 — height binds (476/224 = 2.12)                          |
+| 1416x800 (a 1440-wide desktop's content width) | 5x, 800x720      | 4x, 1024x768 — height is what binds both                                      | 3x, 768x672 — height again (800/224 = 3.57)                          |
+| 120x90                                         | 1x               | 1x — a frame too big for the room is drawn too big, rather than at a fraction | 1x, 256x224, for the same reason                                     |
+| 3000x2000                                      | 6x, the ceiling  | 6x, the ceiling                                                               | 6x, the ceiling, 1536x1344                                           |
 
 The three widths are viewports less `main`'s gutters — 366 is 390 (a phone) less 12px
 of padding on each side, 1416 is 1440, 776 is 800 — derived from the
@@ -296,8 +413,12 @@ pixel into one and a half device pixels, which `image-rendering` cannot help, an
 nothing here reads that ratio. And nothing here measured sound, which the next
 section says the browser does not have at all.
 
-The gate is `tests/web-scale.test.ts`, which runs inside `npm run check`: 236
-Vitest tests in 15 files, 21 of them this file, measured 2026-12-10. Each part of
+The gate is `tests/web-scale.test.ts`, which runs inside `npm run check`: 237
+Vitest tests in 15 files, 21 of them this file, measured 2026-12-10. The SNES frame
+entered that file as data, not as new tests: it reads its three served frames out of
+the manifest, so the pinned 256x224 entry added 1x/2x/3x to the existing answers
+(the file's test count is 21 before and after, measured on both sides of the change).
+Each part of
 the change was reversed and the gate run again, which is how it is known to have
 teeth: `width: min(100%, 32rem)` restored → 1 test fails; the `body.emulator`
 width rule deleted → 1; `readScale` answering `1` where no size is stored → 2;
@@ -310,13 +431,24 @@ replaced by a bare sizing call, so the numbers come from another measurement →
 
 ## What the browser cannot do yet: sound
 
-Measured on both carts with a scripted playthrough that _does_ reach the ports'
-`sfx_play()` (START, then card moves): the audio ring is filled every frame — 136 176
-and 182 515 stereo frames across 248 frames of the script — and every sample in it is
-zero (`peakSample: 0`). The page can read a cursor that moves and a buffer that is
-silent; the honest reading is silent.
+Measured on all three carts with a scripted playthrough that _does_ reach the ports'
+`sfx_play()` (START, then card moves): the audio ring is filled every frame — 136 177,
+182 515 and 132 524 stereo frames across 248 frames of the script, at
+`audioSampleRate` 32 768, 44 100 and 32 040 — and every sample in it is zero
+(`peakSample: 0`, measured again 2026-12-10 with the SNES cart added). The page can read
+a cursor that moves and a buffer that is silent; the honest reading is silent, and the
+manifest says so for all three with `hasAudio: false`.
 
-The two ports get there by different routes, and only one of them is the recompile:
+The three ports get there by different routes, and only one of them is the recompile:
+
+- **SNES**: the silence is not in the cart. The port has no sound code at all —
+  `grep -rn "sfx\|SFX\|sound_play\|spc700\|SPC700\|dsp" snes/src snes/Makefile
+snes/hdr.asm` prints **nothing**, and `snes/src` is two files (`ui/snes/main.c`,
+  `ui/snes/ui.c`), so there is no `sfx_play()` for a cart to lose. The SNES cart is
+  therefore silent for a reason the other two are not, and the fix is a port-side one
+  (an SPC700 driver), not a recompile-side one. The `verifyRecompile` probe's
+  `nspc`/`nsamples` counts above say the core is generating samples; nothing in the
+  ROM asks it to.
 
 - **Game Gear**: the ROM's own sound works. Driven through the reference core,
   `audioDebug({op:'inspect', chip:'psg'})` traces real tones — 152, 111, 218.5 Hz
@@ -339,8 +471,8 @@ The two ports get there by different routes, and only one of them is the recompi
 
 Per the decision this work follows, **the UI says nothing about audio**: the menu
 offers the emulated port, and it happens to be silent. This section is where that
-gap is recorded, and the follow-up is a port-side task (Game Boy) and a
-recompile-side one (Game Gear), not a web-side one.
+gap is recorded, and the follow-up is a port-side task (Game Boy, and SNES, which has
+no sound code to lose), and a recompile-side one (Game Gear), not a web-side one.
 
 ## The SNES ROM comes from a container, and CI has one
 
@@ -348,8 +480,8 @@ recompile-side one (Game Gear), not a web-side one.
 C compiles only under **816-tcc**, the 65816 compiler that ships inside PVSnesLib. romdev
 has no 65816 C compiler at all — `platform({op:'toolchains'})` lists `asar` for SNES, an
 assembler, and that is the whole of it. So the question is only: where do the ROM bytes
-come from? The answer is the deploy workflow, which now does what `snes/README.md:362-364`
-tells a person to do:
+come from? The answer is the deploy workflow, which now does what `snes/README.md`'s
+"Building" section tells a person to do:
 
 ```sh
 curl -sSL -o pvsneslib.zip .../pvsneslib_480_64b_linux_release.zip
@@ -359,14 +491,16 @@ unzip -q pvsneslib.zip -d "$HOME/pvsneslib"
 ./snes/tools/snes.sh rom         # scoundrel.sfc, in that image
 ```
 
-GitHub's runner is a modern x86-64, which is what the SDK's bundled 816-tcc needs. Measured
-here, in a container, so this is not a missing image (`localhost/scoundrel-toolchain` is
-built locally):
+GitHub's runner is a modern x86-64, and the SDK's shipped binaries claim a CPU above this
+machine's. Measured here, in a container, so this is not a missing image
+(`localhost/scoundrel-toolchain` is built locally):
 
 ```console
 $ podman run --rm -v ~/pvsneslib/pvsneslib:/opt/pvsneslib:Z archlinux \
     /opt/pvsneslib/devkitsnes/bin/816-tcc --version
 /opt/pvsneslib/devkitsnes/bin/816-tcc: CPU ISA level is lower than required
+$ readelf -nW devkitsnes/bin/wlalink | grep x86
+x86 ISA needed: x86-64-baseline, x86-64-v2, x86-64-v3
 ```
 
 The host CPU is an i7-3615QM — `sse4_2` and `avx`, no `avx2`, i.e. the x86-64-v2 baseline —
@@ -394,15 +528,22 @@ offset measured as **one** loop step (a four-point sweep: 13 of 13 `death` value
 pinned `fbhash` at offset 1, 5 of 13 at offset 2), all five pass — the pinned `fbhash` of `boot`
 and of `death`, every value, sprite, message and PPU pin, `unsafe_writes = 0` over 26 816–30 912
 DMA→VRAM bytes per schedule, and the `avoid` vblank bound at 2 048 bytes from the first drawn
-frame. `snes/README.md` "The five manifests, replayed over MCP" has the numbers.
+frame. `snes/README.md` "The five manifests, replayed over MCP" has the numbers. The
+build itself is 70 s, exit 0, and `SNES_TASKS.md` Phase 10 is the record of it, including
+the two shapes of that build that report success and produce a broken SDK, and the checks
+that fail on both.
 
 `build-emulators.mjs` has the SNES target and **skips it with a line saying so** wherever
 the ROM is missing — a target whose ROM is absent is not an error, because this is the
-normal case for a machine that has not run the container. The manifest carries a SNES entry
-today, authored by hand: `port`, `label`, `rom`, the `romSha256`/`romBytes` recorded in
-`research/common-library/04-migration.md:10` (`ae5cb00a…`, 262 144 B from a clean container
-build), and no measured fields. `--manifest` fills in the measured fields on the run that
-builds the cart, and that commit is what makes the menu offer the port.
+normal case for a machine that has not run the container. The manifest's SNES entry was
+authored by hand (`port`, `label`, `rom`, and the `romSha256`/`romBytes` recorded in
+`research/common-library/04-migration.md:10` — `ae5cb00a…`, 262 144 B) with no measured
+fields, which is a stub: the gate reports it, the page does not offer it. `--manifest`
+filled the measured fields on the run that built the cart on 2026-12-10, and that is what
+the menu now reads: `abiVersion 4`, 30 exports, 0 imports, `missing: []`,
+`screen {width: 256, height: 224}`, `audioSampleRate 32 040`, `peakSample 0`,
+`trapped: 0`, `firstOutputFrame 9`, `nonBlack 57 344`, 28 colours, `msPerFrame 8.593`,
+and `frameSha256` equal to the `shippedFrameSha256` the page host draws.
 
 The gate therefore distinguishes four states, and only two of them are failures. Checked
 locally by staging a stub (a 38-byte `snes/scoundrel.sfc`, a cart copied to
@@ -410,24 +551,34 @@ locally by staging a stub (a 38-byte `snes/scoundrel.sfc`, a cart copied to
 
 | state                                              | `--check` says                                      | exit |
 | -------------------------------------------------- | --------------------------------------------------- | ---- |
-| pinned cart, matches                               | `CHECK OK: 2 cart(s) match their pin, …`            | 0    |
+| pinned cart, matches                               | `CHECK OK: 3 cart(s) match their pin, …`            | 0    |
 | declared port, ROM not on disk                     | `NOT BUILT ON THIS MACHINE: snes: no ROM of record` | 0    |
 | authored stub, ROM here, its hash matches, no pin  | `AWAITING ITS FIRST PIN: snes: …`                   | 0    |
 | stub's authored `romSha256` does not match the ROM | `PIN DRIFT: snes.romSha256 (pinned "ae5cb00a…", …)` | 1    |
 | cart on disk, no manifest entry at all             | `CARTS NOT HOSTABLE: … the page cannot offer it`    | 1    |
 
-So the first CI run that builds a SNES cart deploys the site unchanged (the port is
-reported as awaiting a pin, and `served` keeps only measured carts) and the human commits
-the pin from that run's manifest. A stub is a promise about a ROM, never a promise to the
+The first row is today's live answer (measured 2026-12-10, `npm run emulators:check`);
+the stub rows were measured by staging a stub, and the stub path stays open for a port
+CI builds and nobody has pinned. A stub is a promise about a ROM, never a promise to the
 page: `web-page.test.ts` asserts that `served` is exactly the declared ports with a
 `cartSha256`, and that a stub is not in it.
 
-What has not been measured here is whether this port's cart is hostable at all. The
-recompile of a SNES ROM runs snes9x, and `snes/src/engine/*.s` is hand-written 65816,
-which would run through the cart's interpreter rather than as compiled ARM. `snes/MENTAL_MODEL.md:205`
-quotes 814 464 bytes of wasm / 140 356 bytes of `.wasc` for this port, verified against
-snes9x — that is the port's number, not a measurement made here, and the gate is what
-would turn it into one.
+Whether this port's cart is hostable is answered, not predicted: the line above
+(`CHECK OK: 3 cart(s) match their pin, and the page host draws the pinned frame`) is the
+page's own host instantiating the served bytes, and the `verifyRecompile` bullet above is
+the same cart against snes9x. One figure that used to sit in this section is a doc defect,
+and is retired here: this section quoted "`snes/MENTAL_MODEL.md:205`" for 814 464 B of wasm
+and 140 356 B of `.wasc`. That file does not exist in this tree — `ls snes/MENTAL_MODEL.md`
+says "No such file or directory", and `git log --all -- '*MENTAL_MODEL.md'` names only the
+Game Boy's and the Game Gear's — so the two numbers named no artifact, and the cart
+measured on 2026-12-10 is 42 698 264 B, 52× the quoted figure. They are deleted rather than
+corrected, because there is nothing to correct them to: no build of this ROM has produced
+them. The same sentence's claim that the port's hand-written 65816 lives at
+`snes/src/engine/*.s` is also stale — `snes/src` is two `.c` files, and the hand-written
+assembly is `snes/hdr.asm`, `snes/cards_data.asm` and `snes/dungeon_data.asm`. What that
+recompile does with those bytes — compiled to wasm, or run through the cart's interpreter,
+which is what romdev documents for code that is not in the ROM image — is **not measured
+here**; the verified pixels are what is claimed.
 
 ## How this runs in CI
 
@@ -444,10 +595,11 @@ carts, which that suite does not build. Nothing in the repo carries an emulator:
 are generated, gitignored, and the manifest is the only committed artifact.
 
 The gate distinguishes the states the table above lists, because a machine that has not
-built every port is normal: the pass line is `CHECK OK: 2 cart(s) …`, and a cart with no
-manifest entry at all (`CARTS NOT HOSTABLE: … the manifest has no entry for it`) prints its
-measured fields as one line to paste into `manifest.json` — a first pin comes from a
-measurement, never from a guess.
+built every port is normal: the pass line is `CHECK OK: 3 cart(s) …` (3 since the SNES
+cart was pinned on 2026-12-10; 2 before it), and a cart with no manifest entry at all
+(`CARTS NOT HOSTABLE: … the manifest has no entry for it`) prints its measured fields as
+one line to paste into `manifest.json` — a first pin comes from a measurement, never from
+a guess.
 
 The last link of the chain is the site itself, and it is checkable without a browser:
 
@@ -476,15 +628,19 @@ $ node --input-type=module -e '
   }'
 gb emulators/gb.wasm 1866015B sha256match=true 160x144 litPixels=19711
 gamegear emulators/gamegear.wasm 4614274B sha256match=true 256x192 litPixels=41119
+snes emulators/snes.wasm 42698264B sha256match=true 256x224 litPixels=57344
 ```
 
 That is the URL the page fetches, the bytes the page gets, the host the page ships, and the
 frame count `--check` measures — the same numbers, so nothing about this feature is taken on
 trust. The snippet takes the port id from the manifest itself (`bitFor(e.port, …)`), the
-same per-port lookup the page now does. Re-run on 2026-12-09 after that change: both
-`litPixels` counts and both `sha256match=true` reproduce exactly, and the byte counts are
-those of the carts now on disk — the Game Boy's is 1 980 B smaller than this block first
-pasted (1 867 995 B, an earlier build); why it shrank is not measured here. One thing the
+same per-port lookup the page now does. Re-run 2026-12-10 on the tree with the SNES entry,
+against the dev server already on :4173: all three `sha256match=true`, and both handheld
+`litPixels` counts (19 711 and 41 119) reproduce their 2026-12-09 values exactly. The SNES's
+57 344 is every pixel of 256x224, which is the same fact the gate's `contentBox` reports
+(0,0..255,223): the SNES panel has no black margin at all. Byte counts are those of the
+carts now on disk — the Game Boy's is 1 980 B smaller than this block first pasted
+(1 867 995 B, an earlier build); why it shrank is not measured here. One thing the
 served layout does need: the server has to name the bytes WebAssembly.
 Measured on the development server:
 
@@ -493,9 +649,12 @@ $ curl -sI http://localhost:4173/emulators/gb.wasm | grep -i content-type
 content-type: application/wasm
 ```
 
-GitHub Pages is a different server, so `web/_headers` carries the same content type for
-`/emulators/*.wasm`; the deployed header itself is a follow-up to confirm, since this
-sandbox has no egress to check Pages with.
+The dev server's own response carries no `content-encoding` (the same `curl -sI` on
+`gb.wasm`, and on `snes.wasm`, 2026-12-10), so the 1 158 901 B gzip figure in the cost table
+is a local calculation and not what :4173 sends. GitHub Pages is a different server, so
+`web/_headers` carries the same content type for `/emulators/*.wasm`; the deployed header,
+and whether Pages gzips the 42.7 MB, are follow-ups to confirm, since this sandbox has no
+egress to check Pages with.
 
 One thing that costs a build if you get it wrong: the recompile's `platform` argument
 is the port's own id (`gb`, `gg`, as the port mental models write it), not the core
@@ -511,16 +670,31 @@ family the verification tools use (`loadMedia` wants `genesis` for the Game Gear
       reference core is the instrument; the mock suite cannot see this.
 - [ ] Game Gear sound in a cart: the ROM drives the PSG and the cart emits silence —
       find whether the recompiled Z80 path calls the sound test at all.
-- [ ] SNES cart: the manifest declares the port as a stub and CI builds its ROM, so the
-      first `deploy-pages` after this lands should deploy the site with two carts and say
-      `AWAITING ITS FIRST PIN: snes`. Read what that run measured (a hostable cart, or the
-      reason it is not), run `node scripts/emulator-carts.mjs --manifest` against its
-      `web/emulators/`, and commit the entry — that is the commit that makes the menu offer
-      the port. If the container step costs too much on every deploy, build the ROM in a
-      scheduled job and cache it rather than dropping the port.
+- [ ] SNES sound: the port has **no sound code** (`grep -rn "sfx\|SFX\|sound_play\|spc700\|SPC700\|dsp" snes/src snes/Makefile snes/hdr.asm` → nothing, 2026-12-10), so
+      its silent cart is not a recompile gap — it needs an SPC700 driver in the port, and
+      then `peakSample` in the manifest is the measurement that moves.
+- [ ] SNES cart reproducibility: `node scripts/emulator-carts.mjs --check` reproduces
+      `ff7bb5a0…` from the bytes on disk, and CI's `emulators:build` will recompile it, but
+      the SNES recompile has not been run twice by hand the way the Game Boy's was. The
+      first deploy is the second sample; a `cartSha256` drift there is a toolchain claim,
+      not a game claim.
+- [ ] SNES `.wasc` size: the build unpacks the container and keeps the wasm, so the
+      compressed container for SNES was never measured (the handheld pair's 271 351 B and
+      593 583 B are). If shipping 42.7 MB ever matters, that number, and a section breakdown
+      of the wasm, are the first measurements to take.
+- [ ] The retired SNES citation: this section used to quote `snes/MENTAL_MODEL.md:205` for
+      814 464 B / 140 356 B, a file that is not in the tree. `git log -S` puts the sentence
+      in `9224c38` (2026-12-09, "research: what a browser host has to know about a cart,
+      measured on two carts") — where the number came from is unmeasured, and it is 52×
+      smaller than the cart measured on 2026-12-10.
+- [ ] The SNES pad rows are row lists, not read text: `1 << 3`'s weapon line
+      (`X FIGHT WITH WEAPON: %d DAMAGE`) never printed in the runs that measured it, because
+      the cursor was not on a usable monster. A probe run that lands the cursor on a monster
+      before the hold turns the row list into a text claim.
 - [ ] The deployed cart headers: `web/_headers` asks Pages for `application/wasm` on
       `/emulators/*.wasm`, which is what `scripts/serve-web.mjs` is measured to send. Once
-      a deploy ships a cart, `curl -sI <page url>/emulators/gb.wasm` settles it.
+      a deploy ships a cart, `curl -sI <page url>/emulators/gb.wasm` settles it, and the
+      same request says whether Pages gzips a 42.7 MB cart.
 - [ ] If the download ever matters more than the honesty: serve the `.wasc` and inflate
       it in JS, or ship one port's cart behind the menu entry that chooses it.
 - [ ] The room a real page leaves: `roomLeft` has never run against a browser. Its

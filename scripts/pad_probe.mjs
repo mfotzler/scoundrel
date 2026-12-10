@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// What each pad bit does to the picture on the two served carts. This is the script
+// What each pad bit does to the picture on the three served carts. This is the script
 // behind the per-port key table in `src/ui/emulator/pads.ts` and the bit table
 // recorded in `research/wasm-emulators/README.md`: it answers "which key presses
 // which button on this console" instead of assuming the answer from a header file.
+// Twelve bits per cart — every `WC_BTN_*` from A to RIGHT, including the four the
+// handhelds were never driven with — and one control run per cart, so 36 runs.
 //
 //   node scripts/pad_probe.mjs          # measure, print the table
 //   node scripts/pad_probe.mjs --check  # the gate: fails if any row drifts
@@ -16,7 +18,8 @@
 // all, since the screen animates itself (the cursor blinks, the card deals over
 // several frames), and a pressed frame compared against an arbitrary unpressed frame
 // says nothing. A run that holds no bit is the control; a bit whose run is byte-identical
-// to the control is not bound on that port.
+// to the control is not bound on that port. The gate has teeth: one pixel of lie about
+// the SNES's weapon bit (13 684 → 13 683) fails it, measured 2026-12-10.
 //
 // The port list and the bytes under test both come from `web/emulators/manifest.json`,
 // the same file the page reads: a cart on disk that is not the pinned bytes is reported
@@ -50,10 +53,15 @@ try {
 
 /** The bits, named as `wasmcart/include/wasmcart.h` names them. What each one does
  * on a given cart is the measured column, and driving this list rather than reading
- * the header is the whole point: the face bits swap polarity between the two cores. */
+ * the header is the whole point: the face bits swap polarity between the cores, and
+ * on the SNES the header's own X is a bit the cartridge does not answer at all. */
 const BITS = [
   ['a', 1 << 0],
   ['b', 1 << 1],
+  ['x', 1 << 2],
+  ['y', 1 << 3],
+  ['l', 1 << 4],
+  ['r', 1 << 5],
   ['start', 1 << 6],
   ['select', 1 << 7],
   ['up', 1 << 8],
@@ -65,8 +73,19 @@ const BITS = [
 /** The frame START is first answered on, per port, measured by stepping a title-screen
  * run one frame at a time and finding the first frame whose picture differs. The
  * Game Gear's picture sits lower and its core takes longer to show the title, so
- * its START lands later; neither count is the other's. */
-const START_AT = { gb: 8, gamegear: 24 };
+ * its START lands later; neither count is the other's. The count for `snes` is the
+ * same sweep on 2026-12-10 (the first frame whose picture differs is 7), and the
+ * sweep reproduces the Game Boy's documented 8 on `gb.wasm`, so the method is the
+ * record's own and not a new one.
+ *
+ * What this gate can see of that count, measured 2026-12-10 on the pinned carts: a
+ * START_AT five frames late (7 → 12) fails with 8 drifting rows, because every run
+ * is dealt a different hand at a different frame; a START_AT one frame late (7 → 8)
+ * passes, because the control holds START too and the deal one frame on is the same
+ * hand at the same distance from frame 120. So `--check` pins this count to a few
+ * frames, and the frame itself belongs to the sweep above — this table is a
+ * difference between two runs, and a shift both runs share cancels. */
+const START_AT = { gb: 8, gamegear: 24, snes: 7 };
 const START_LEN = 3;
 /** Hold the bit under test at frame 90 and read the frame at 120: far enough past
  * the deal that the room card is drawn and settled, and far enough past the press
@@ -76,15 +95,24 @@ const HOLD_LEN = 3;
 const TOTAL = 120;
 
 /**
- * The measured table, from `node scripts/pad_probe.mjs` on 2026-12-09 at the frame
- * counts above, against the carts then in `web/emulators/` (`gb.wasm` sha256
- * `734bfb59…` 1 866 015 B, `gamegear.wasm` sha256 `473295b3…` 4 614 274 B).
- * `bytes` is the count of RGBA bytes that differ from the control and `rows` the
- * screen rows they sit on; an empty list is a bit that changes nothing at all.
- * `null` is a bit no run has recorded yet, which `--check` refuses.
+ * The measured table. The eight rows for `gb` and `gamegear` come from
+ * `node scripts/pad_probe.mjs` on 2026-12-09 at the frame counts above, against the
+ * carts then in `web/emulators/` (`gb.wasm` sha256 `734bfb59…` 1 866 015 B,
+ * `gamegear.wasm` sha256 `473295b3…` 4 614 274 B); that 2026-12-09 record reproduces
+ * byte for byte on 2026-12-10, on the same pinned carts. Every `snes` row, and the
+ * `x`/`y`/`l`/`r` rows for all three carts, are from the same command on 2026-12-10,
+ * with `snes.wasm` sha256 `ff7bb5a0…` 42 698 264 B added to the served list.
+ * `bytes` counts the pixels whose red byte differs from the control's — one per such
+ * pixel, not one per RGBA byte — and `rows` are the pixel rows they sit on; an empty
+ * list is a bit that changes nothing at all. `null` is a bit no run has recorded yet,
+ * which `--check` refuses.
  */
 const MEASURED = {
   gb: {
+    x: { bytes: 0, rows: [] },
+    y: { bytes: 0, rows: [] },
+    l: { bytes: 0, rows: [] },
+    r: { bytes: 0, rows: [] },
     a: {
       bytes: 829,
       rows: [
@@ -137,6 +165,10 @@ const MEASURED = {
     },
   },
   gamegear: {
+    x: { bytes: 0, rows: [] },
+    y: { bytes: 0, rows: [] },
+    l: { bytes: 0, rows: [] },
+    r: { bytes: 0, rows: [] },
     a: {
       bytes: 1496,
       rows: [
@@ -173,6 +205,101 @@ const MEASURED = {
       rows: [
         [65, 72],
         [97, 104],
+      ],
+    },
+  },
+  snes: {
+    x: { bytes: 0, rows: [] }, // the header's X: the cartridge answers nothing on it
+    // The header's Y is the bit this cart engages with the weapon on — the screen's X
+    // (`snes/src/ui/snes/ui.c:362`). `src/ui/emulator/pads.ts` binds the page's `c` here.
+    y: {
+      bytes: 13684,
+      rows: [
+        [34, 34],
+        [36, 91],
+        [93, 93],
+        [199, 206],
+      ],
+    },
+    l: { bytes: 0, rows: [] },
+    r: { bytes: 0, rows: [] },
+    a: {
+      bytes: 13479,
+      rows: [
+        [34, 34],
+        [36, 91],
+        [93, 93],
+        [111, 118],
+        [135, 141],
+        [183, 190],
+        [199, 206],
+      ],
+    },
+    b: {
+      bytes: 11979,
+      rows: [
+        [8, 13],
+        [34, 34],
+        [36, 91],
+        [93, 93],
+        [111, 125],
+        [135, 141],
+        [199, 206],
+      ],
+    },
+    start: {
+      bytes: 13333,
+      rows: [
+        [34, 34],
+        [36, 91],
+        [93, 93],
+        [111, 118],
+        [135, 141],
+      ],
+    },
+    select: { bytes: 0, rows: [] },
+    up: {
+      bytes: 12503,
+      rows: [
+        [34, 34],
+        [36, 91],
+        [93, 93],
+        [96, 111],
+        [121, 125],
+        [136, 138],
+      ],
+    },
+    down: {
+      bytes: 12699,
+      rows: [
+        [34, 34],
+        [36, 91],
+        [93, 93],
+        [96, 111],
+        [121, 125],
+        [135, 141],
+      ],
+    },
+    left: {
+      bytes: 12503,
+      rows: [
+        [34, 34],
+        [36, 91],
+        [93, 93],
+        [96, 111],
+        [121, 125],
+        [136, 138],
+      ],
+    },
+    right: {
+      bytes: 12699,
+      rows: [
+        [34, 34],
+        [36, 91],
+        [93, 93],
+        [96, 111],
+        [121, 125],
+        [135, 141],
       ],
     },
   },
