@@ -323,3 +323,97 @@ All of it run on this machine, 2026-12-08, after `snes-original/` was deleted:
       "THE 3S HITS YOU FOR 3", where `3S` is meant to be the rank 3 of spades and reads as a suit. The
       UI suite pins the message text, so this is a chosen string, not an accident - it is a wording
       change for a pass over the screen text, not for this merge.
+
+## Phase 10 - the SDK builds on a CPU below x86-64-v3 (2026-12-10)
+
+The port's build was unrunnable on this machine: PVSnesLib 4.8.0 ships prebuilt x86-64-v3 binaries,
+this CPU (i7-3615QM) is x86-64-v2. Measured at `0713d15`, before anything changed:
+
+```console
+$ SNES_SDK unset; ./snes/tools/snes.sh rom
+/opt/pvsneslib/devkitsnes/bin/wla-65816: CPU ISA level is lower than required
+make: *** [/opt/pvsneslib/devkitsnes/snes_rules:207: hdr.obj] Error 127        # exit 2
+$ readelf -nW devkitsnes/bin/wlalink | grep x86
+x86 ISA needed: x86-64-baseline, x86-64-v2, x86-64-v3
+$ devkitsnes/tools/816-opt src/ui/snes/main.asm …
+make: *** [snes_rules:194: src/ui/snes/main.asm] Illegal instruction (core dumped)   # 132
+```
+
+- [x] `snes/tools/sdk-build.sh` (new) + `./snes/tools/snes.sh sdk`: it clones the tags the 4.8.0 zip
+      was cut from (tcc `ed114611`, wla-dx `91c52b1f`) and compiles the SDK **inside the port's own
+      container** at `CC="gcc -march=x86-64-v2"` - a floor, so the output runs on v2, v3 and v4 - into
+      `$HOME/scoundrel-snes-sdk` (`SNES_SDK_OUT` moves it, `SNES_SDK_MARCH` the floor). 70 s, exit 0.
+      Nothing is installed on the host; the SDK checkout _is_ `PVSNESLIB_HOME`, because the SDK's
+      `compiler/Makefile` hard-codes `BIN_DIR := ../devkitsnes/bin`.
+- [x] `snes/tools/Containerfile` gains `cmake flex bison patch git which` (the SDK's build needs them;
+      `which` is what its Makefiles call). The added layer moves no toolchain version: the pre-branch
+      image (id `81d20f7b00e4`) and the rebuilt one (id `321e00b40f7d`) both report clang-format
+      23.1.5 and gcc 16.2.1.
+- [x] `snes/tools/snes.sh` selects the SDK and says which it picked: `PVSNESLIB_HOME` wins, else
+      `SNES_SDK=v2` → `$HOME/scoundrel-snes-sdk`, else `$HOME/pvsneslib/pvsneslib` (the release-zip
+      SDK, which is what the ROM of record came from). `rom` prints the SDK path, the reason, the
+      `816-tcc`'s sha256, its `.note.gnu.property` ISA note, the ROM's length and sha256, so a build
+      cannot be read as the record build by accident.
+- [x] **The v2 SDK's cartridge is the ROM of record, byte for byte.** `SNES_SDK=v2 ./snes/tools/snes.sh rom`
+      at `0713d15` → 262 144 B, sha256 `ae5cb00a4f0d8f54c5156aab8d3fe6378ffc2eb9a88216840d8117e2de004dba` - the hash in `research/common-library/04-migration.md:10`, which CI built with the release-zip
+      SDK. The library explains it: built here, `crt0_snes.obj` (all four modes: `1115c335`,
+      `b3d52ddd`, `b92f4716`, `77bb6ae4`), `libm.obj` (`8d0b9931`) and `libtcc.obj` (`3b684337`) are
+      byte-identical to the zip's; only `libc.obj` differs (`cfc73037` against `28df55b4`), and the
+      identical ROM says no byte of that difference survives the link. Not measured: _why_ `libc.obj`
+      differs, and the CI build itself was not re-run (the comparison is the recorded hash).
+- [x] The build is checked against the SDK's own contract, not a hand-written list: the 15
+      `$(PVSNESLIB_HOME)` paths `devkitsnes/snes_rules` calls (`bin/4`, `tools/10`, `include/hdr.asm.in`),
+      the four `LoROM_FastROM` objects by name, every binary executed (a binary this CPU cannot run
+      exits 127 with the loader's note, or dies of SIGILL at 132), `816-tcc` compiling a real 65816
+      `.ps`, four modes with four distinct `crt0_snes.obj`, and the port's own ROM built by that SDK.
+      `SNES_SDK_MARCH=x86-64-v3` on this CPU is refused before a compile: exit 1, no output directory.
+- [x] Two defects in the first version of the script, each found by measuring the build it produced,
+      and each with a check that fails on it. **(a)** `make -C pvsneslib -j8` races on
+      `comp_defs.asm`: `hdr.asm:26: FIND_FILE: Could not open "comp_defs.asm"`, and the driver's
+      `.include` fails to parse, `crt0_snes.obj Error 1` - and the SDK's one-line `;`-chained
+      top-level recipe reports **exit 0** with all four modes sharing one `crt0_snes.obj`
+      (`17785cbd`), i.e. three modes linked another mode's driver. The first v2 cart, `2608d904…`,
+      is that artifact; it is retired. The stage is now serial, and the script greps the log (no
+      parse failure, at least one `816-tcc` line) and requires four distinct crt0 hashes. **(b)** A
+      command-line `CC="gcc -march=x86-64-v2"` in that stage lands on `$(CC)` in
+      `pvsneslib/source/Makefile`, which is where 816-tcc belongs, and gcc ran
+      `gcc -march=x86-64-v2 -c libc_c.c -H -F -o libc_c.ps` - 0 `816-tcc` lines,
+      `pvsneslib/lib/` empty, again **exit 0**. That stage takes no
+      `CC=`. Teeth, re-run 2026-12-10 against a copy of the built SDK: mutant A (`-j8`) exits 0 and
+      fails the log check (one parse failure) and the crt0 check (1 distinct hash over 4 modes);
+      mutant B (`CC=`) exits 0 and fails the `816-tcc` check (0 lines).
+- [x] All five luna manifests replay on that cart, through `luna mcp`, with the frame offset measured
+      rather than assumed: a manifest's `f:mask` is applied by `set_joypad` **before loop step f+1**,
+      and `frames = N` is read after N steps (loop step = manifest frame + **1**). The four-point
+      sweep: k = 1 meets 13 of 13 `death` value pins and its pinned `fbhash`; k = 2, the offset
+      calibrated on the retired cart, meets 5 of 13 and draws a different picture. `boot` and `death`
+      hit their pinned `fbhash` (`814fec5dd107454d`, `5339b0e38e6e9055`), `avoid`'s sprite 0 is exact
+      (`x 0, y 32, tile 0x1E0, 16×16, priority 3`), `midroom` reads "TOO LATE TO AVOID NOW", `room`'s
+      checkpoint reads `room_length` 2 / deck 40 / status 0 at its frame, `death`'s checkpoint reads
+      health 8 / `room_length` 2 / deck 40 / status 0 / engaged 7 / 138 at loop 89 (the 2→3 transition
+      is loop 90). WDM is empty on all five; DMA records 26 816–30 912 DMA→VRAM bytes per schedule with
+      **0** written while the screen is drawn, and the worst vblank frame from frame 8 on is 2 048 B,
+      the `avoid` bound, never over. The numbers, per manifest, are in `snes/README.md`.
+- [x] Gates on the branch, all at `0713d15` with these tool changes in the tree: `./snes/tools/snes.sh test`
+      exit 0 (rules **153 580**, UI **65 112**, shared scenarios **878**; engine sync 9 files / 817 lines
+      / `848312bf`; `manifest_offsets.py` 12 of 12 keys), `./snes/tools/snes.sh mutation` exit 0
+      (**159 mutants, 159 killed, 0 survived**), `./gb/tools/gb.sh test` and `./gamegear/tools/gg.sh test`
+      exit 0, `npm run check` exit 0 (**236 tests, 15 files**), and `SNES_SDK=v2 ./snes/tools/snes.sh rom`
+      exit 0 with the record hash above. `git diff` on `snes/scoundrel.sfc` is not a claim - it is a
+      build output; the claim is the sha256.
+- [x] `./snes/tools/snes.sh fmt-check` is **red, and was red before this branch**: exit 2, **4 055**
+      `code should be clang-formatted` diagnostics over 17 files (1 169 in `common/test/test_rules.c`,
+      848 in `snes/test/test_ui.c`, 625 in `common/test/fixtures.c`). Measured against a clean worktree
+      at `0713d15` (`/tmp/opencode/base-fmt`): the diagnostic set is byte-identical to the branch's, so
+      the branch moves none of it. It is not fixed here: `common/src/game` compiles into all three
+      cartridges, so a reformat is a ROM-moving commit that needs its own re-record - and the formatter
+      is Arch rolling (23.1.5 today). Recorded in `snes/README.md` "Risks".
+
+Not measured by this phase: `luna test`'s own verdict - the CLI named in Phase 6
+(`snes/luna_v1.44.0_linux_x86_64/luna`) is not on this machine and installing an emulator is not
+allowed, so the manifests were replayed by hand over MCP and **`hit = 3` checkpoint counting is
+unverified** (`bp_add` + `run_until_break` reported `hit: false` with `steps` at the cap, the CPU not
+advanced; the values were read by polling once per frame instead). Also unverified: the CGRAM block
+beyond the pinned 16 colours (luna returns 128 words, the pin is 32 bytes), DMA in loop frame 1 (over
+the 20 000-event trace cap, so that frame is not measured), the SDK built at a real `-v3` floor, and
+anything under music.

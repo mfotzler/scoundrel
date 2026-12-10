@@ -9,3 +9,10 @@ FROM docker.io/library/archlinux
 RUN pacman -Sy --noconfirm make gcc clang python && rm -rf /var/cache/pacman
 # clang is here for clang-format, which `make fmt` / `make fmt-check` drive: a formatter, not a
 # compiler - the SNES and host compiles stay make + gcc + the SDK's 816-tcc.
+
+# `./snes/tools/snes.sh sdk` builds the 64-bit PVSnesLib SDK from its own sources with this gcc, so
+# a host whose CPU lacks x86-64-v3 (the shipped binaries need it) gets a compiler that runs here.
+# 816-tcc needs nothing extra (no configure, no libs); wla-dx needs cmake, flex and bison; the SDK's
+# tools/ Makefiles need make and patch; cloning the pinned tag needs git; tcc's configure calls
+# `which`, and without it the probes fall back to guesses.
+RUN pacman -Sy --noconfirm cmake flex bison patch git which && rm -rf /var/cache/pacman

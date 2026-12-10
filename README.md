@@ -150,6 +150,7 @@ The gates, beside the npm ones:
 - `make -C snes/test test` — the rules unit tested (153 580 checks), the cartridge UI against a mocked SDK (65 112), the shared scenarios (878)
 - `./snes/tools/snes.sh mutation` — 159 wrong rules stated one at a time in the C source, every one caught by those tests
 - `./snes/tools/snes.sh rom` — build `snes/scoundrel.sfc` (pinned PVSnesLib 4.8.0 in a container: `RUNTIME=podman|docker`)
+- `./snes/tools/snes.sh sdk` — build that SDK's tools from their pinned sources, in the same container, at `-march=x86-64-v2`, for a CPU below the shipped binaries' x86-64-v3; `SNES_SDK=v2 … rom` with it gives the record cart, `ae5cb00a…` (measured 2026-12-10 at `0713d15`)
 - `./snes/tools/snes.sh luna` — play the ROM as CI: 5 manifests assert WRAM by symbol, the sprite layer, the PPU, the DMA discipline, and checkpoints inside the engine's own routines
 
 ## Game Boy

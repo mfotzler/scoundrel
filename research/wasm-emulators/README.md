@@ -371,7 +371,30 @@ $ podman run --rm -v ~/pvsneslib/pvsneslib:/opt/pvsneslib:Z archlinux \
 
 The host CPU is an i7-3615QM — `sse4_2` and `avx`, no `avx2`, i.e. the x86-64-v2 baseline —
 and that binary is built for a higher ISA level, so no container on this machine runs it.
-Nothing here has built a `.sfc`; a GitHub runner has the CPU for it.
+`readelf -nW` names the claim: `x86 ISA needed: x86-64-baseline, x86-64-v2, x86-64-v3` on all
+four `devkitsnes/bin` binaries, and `devkitsnes/tools/816-opt` gets further before dying of
+SIGILL (exit 132) in the middle of the link.
+
+**A machine below v3 can still build the port, from the SDK's own sources.** Measured
+2026-12-10: `./snes/tools/snes.sh sdk` clones the pinned tags (tcc `ed114611`, wla-dx
+`91c52b1f`, 4.8.0) and compiles the SDK in the same container at `CC="gcc -march=x86-64-v2"`,
+which is a floor: the result runs on v2, v3 and v4. It is not a second compiler chain — the ROM
+still comes from `816-tcc`, wla and wlalink, only built here — and it **reproduces the record**:
+`SNES_SDK=v2 ./snes/tools/snes.sh rom` builds 262 144 B at sha256 `ae5cb00a4f0d8f54c5156aab8d3fe6378ffc2eb9a88216840d8117e2de004dba`,
+the CI record's hash at the same commit `0713d15` and the same length, so the cart bytes do not
+depend on the SDK's ISA level. The library says why: the built SDK's `crt0_snes.obj`, `libm.obj`
+and `libtcc.obj` are byte-identical to the release zip's in all four ROM modes, and only
+`libc.obj` differs (`cfc73037…` against the zip's `28df55b4…`), in content the link does not keep.
+The first v2 cart, `2608d904…`, was a build defect — `make -j8` on the SDK's 65816 stage races on
+`comp_defs.asm`, the SDK's `;`-chained top-level recipe reports success, and the four modes end up
+sharing one `crt0_snes.obj`, so three of them run another mode's driver. Retired.
+
+Replayed through `luna mcp` against the five manifests on the record-exact cart, with the schedule
+offset measured as **one** loop step (a four-point sweep: 13 of 13 `death` value pins and its
+pinned `fbhash` at offset 1, 5 of 13 at offset 2), all five pass — the pinned `fbhash` of `boot`
+and of `death`, every value, sprite, message and PPU pin, `unsafe_writes = 0` over 26 816–30 912
+DMA→VRAM bytes per schedule, and the `avoid` vblank bound at 2 048 bytes from the first drawn
+frame. `snes/README.md` "The five manifests, replayed over MCP" has the numbers.
 
 `build-emulators.mjs` has the SNES target and **skips it with a line saying so** wherever
 the ROM is missing — a target whose ROM is absent is not an error, because this is the

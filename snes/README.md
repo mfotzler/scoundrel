@@ -8,20 +8,21 @@ design, and the port itself.
 
 Working, tested code:
 
-| Piece                                         | Status                                                                                 |
-| --------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `../common/src/game` — rules engine in pure C | Done: 153 580 host unit checks, 878 shared-scenario checks. One copy, three cartridges |
-| `src/ui/snes/ui.c` — screens + input map      | Done, 65 112 headless test checks through a mock SDK (`test/mock/`)                    |
-| `src/ui/snes/main.c` — hardware bring-up      | Done                                                                                   |
-| Shared scenarios (`fixtures/cases.txt`)       | Done: the same file drives the TypeScript tests and the C runner, checksum-pinned      |
-| Mutation gate (`tools/mutants.tsv`)           | Done: **159 wrong rules, 159 killed**                                                  |
-| `scoundrel.sfc` — 256 KB LoROM FastROM        | Builds clean: 65% ROM used (incl. 16 KB art), 6% WRAM, wlalink header                  |
-| Playable text-mode game                       | Yes: title → room (4 cards, HUD, cursor) → game over, D-pad + A/B/X/Start              |
-| Flicker-free frame loop                       | Done, see "Frame budget" below                                                         |
-| Card art (125 tiles, 64×64 cards)             | Done, see "Card art" below                                                             |
-| Dungeon wall on the text layer                | Done, see "Dungeon background" below                                                   |
-| Emulator CI (`luna test`)                     | Done: 5 manifests play the real ROM, 0 skipped                                         |
-| Music                                         | Not started (`snesmod`)                                                                |
+| Piece                                         | Status                                                                                                                                   |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `../common/src/game` — rules engine in pure C | Done: 153 580 host unit checks, 878 shared-scenario checks. One copy, three cartridges                                                   |
+| `src/ui/snes/ui.c` — screens + input map      | Done, 65 112 headless test checks through a mock SDK (`test/mock/`)                                                                      |
+| `src/ui/snes/main.c` — hardware bring-up      | Done                                                                                                                                     |
+| Shared scenarios (`fixtures/cases.txt`)       | Done: the same file drives the TypeScript tests and the C runner, checksum-pinned                                                        |
+| Mutation gate (`tools/mutants.tsv`)           | Done: **159 wrong rules, 159 killed**                                                                                                    |
+| `scoundrel.sfc` — 256 KB LoROM FastROM        | Builds clean: 65% ROM used (incl. 16 KB art), 6% WRAM, wlalink header                                                                    |
+| Playable text-mode game                       | Yes: title → room (4 cards, HUD, cursor) → game over, D-pad + A/B/X/Start                                                                |
+| Flicker-free frame loop                       | Done, see "Frame budget" below                                                                                                           |
+| Card art (125 tiles, 64×64 cards)             | Done, see "Card art" below                                                                                                               |
+| Dungeon wall on the text layer                | Done, see "Dungeon background" below                                                                                                     |
+| Emulator CI (`luna test`)                     | Done: 5 manifests play the real ROM, 0 skipped                                                                                           |
+| `snes.sh sdk` — the SDK built from source     | Done 2026-12-10, for a CPU below the shipped binaries' x86-64-v3; its cart is byte-identical to the record, `ae5cb00a…` (see "Building") |
+| Music                                         | Not started (`snesmod`)                                                                                                                  |
 
 The engine has **no** hardware includes; the UI has **no** rules. Same boundary as
 `src/game` / `src/ui/cli` in the TypeScript original.
@@ -336,6 +337,7 @@ scripts mount it from `~/pvsneslib/pvsneslib` (override with `PVSNESLIB_HOME`).
 
 ```sh
 ./snes/tools/snes.sh toolchain   # build the container image (once)
+./snes/tools/snes.sh sdk         # build the PVSnesLib SDK from its sources, in that image
 ./snes/tools/snes.sh test        # rules engine + headless UI tests
 ./snes/tools/snes.sh mutation    # the wrong-rule gate, on the host (~40 s)
 ./snes/tools/snes.sh rom         # build scoundrel.sfc
@@ -345,7 +347,64 @@ scripts mount it from `~/pvsneslib/pvsneslib` (override with `PVSNESLIB_HOME`).
 ```
 
 `RUNTIME=podman|docker` picks the container runtime (autodetected, printed on each run);
-`PVSNESLIB_HOME` says where the SDK is, and `LUNA` where the emulator is.
+`PVSNESLIB_HOME` says where the SDK is, `SNES_SDK=v2|prebuilt` picks between the two SDKs a
+machine can have (next section), and `LUNA` where the emulator is.
+
+### The SDK's binaries are x86-64-v3, and not every CPU is
+
+The release zip ships prebuilt tools, and they carry an ISA claim in their `.note.gnu.property`:
+`x86 ISA needed: x86-64-baseline, x86-64-v2, x86-64-v3`. On a CPU without AVX2 the ROM build dies at
+the first tool that runs — measured 2026-12-10 on an i7-3615QM (an x86-64-v2 CPU):
+
+```
+/opt/pvsneslib/devkitsnes/bin/wla-65816: CPU ISA level is lower than required
+make: *** [/opt/pvsneslib/devkitsnes/snes_rules:207: hdr.obj] Error 127
+```
+
+and one step further into the pipeline, `devkitsnes/tools/816-opt` dies by signal instead:
+`make: *** [snes_rules:194: src/ui/snes/main.asm] Illegal instruction (core dumped)` (exit 132).
+`readelf -nW` is how that is seen before it is hit.
+
+`./snes/tools/snes.sh sdk` builds the same pinned sources the 4.8.0 zip was made from (tcc at
+`ed114611`, wla-dx at `91c52b1f`) inside the port's container, at `CC="gcc -march=x86-64-v2"` — a
+floor, so the result runs on v2, v3 and v4 alike — into `$HOME/scoundrel-snes-sdk` (`SNES_SDK_OUT`
+moves it, `SNES_SDK_MARCH` moves the floor). The build is checked against the SDK's own contract
+rather than a hand-written list: every path `devkitsnes/snes_rules` calls as `$(PVSNESLIB_HOME)`
+(15: the 4 drivers, the 10 tools, `include/hdr.asm.in`), the four `LoROM_FastROM` driver objects by
+name, each binary executed (a binary this CPU cannot run exits 127 with the loader's
+`CPU ISA level is lower than required`, or dies of SIGILL at 132), `816-tcc` compiling a real 65816
+`.ps`, and finally the port's own ROM built by that SDK. The `tools/` step is serial on purpose: its
+sub-Makefiles all append to one shared `../libbase.a`, so `-j` races on it. A `-v3` request on a CPU
+whose `/proc/cpuinfo` has no `avx2` is refused before anything is compiled — measured: the run
+exits 1 and leaves no output directory.
+
+`SNES_SDK=v2 ./snes/tools/snes.sh rom` builds with it, and the `rom` banner names the SDK, the
+`816-tcc` it is using and that compiler's ISA note, so a build cannot be read as the record build by
+accident. **The v2 route's cartridge is the ROM of record, byte for byte.** Measured 2026-12-10 at
+`0713d15`: the SDK built by `sdk`, then `SNES_SDK=v2 ./snes/tools/snes.sh rom`, gives 262 144 B,
+sha256 `ae5cb00a4f0d8f54c5156aab8d3fe6378ffc2eb9a88216840d8117e2de004dba` — the record hash
+(`research/common-library/04-migration.md`, built by CI from the release-zip SDK). The reason is
+measurable: the built SDK's library reproduces the release zip's objects byte-for-byte —
+`crt0_snes.obj`, `libm.obj`, `libtcc.obj` are identical in all four ROM modes (LoROM_FastROM
+`1115c335`, `b3d52ddd`, `b92f4716`) — and the one object that does differ, `libc.obj`
+(self-built `cfc73037…` vs zip `28df55b4…`), contributes no byte the linker keeps. What was **not**
+measured: the CI build itself was not re-run (the comparison is the hash in the record), and the
+`libc.obj` diff was not explained.
+
+Two shapes of that build were measured as broken, in the first version of `sdk-build.sh`, and are the
+reason the script looks the way it does. `make -C pvsneslib -j8` races on `comp_defs.asm`:
+`hdr.asm:26: FIND_FILE: Could not open "comp_defs.asm"` / `ERROR: Couldn't parse ".include"`,
+`make: *** [snes_rules:217: crt0_snes.obj] Error 1` — and the SDK's one-line
+`;`-chained top-level recipe swallows it: **exit 0**, with all four modes sharing one
+`crt0_snes.obj` (`17785cbd…`), i.e. three modes running another mode's driver. A command-line
+`CC="gcc -march=x86-64-v2"` in that stage lands on `$(CC)` in `pvsneslib/source/Makefile`, which is
+where **816-tcc** belongs: `gcc … -c libc_c.c -H -F -o libc_c.ps`, 0 `816-tcc` lines,
+`pvsneslib/lib/` empty — again exit 0. So the 65816 stage runs serially, takes no `CC=`, and the
+script reads the log: zero `Couldn't parse`, at least one `816-tcc` line, the four modes'
+`crt0_snes.obj` hashes distinct, then the port's own ROM built by that SDK. Re-running both shapes
+on 2026-12-10 confirms the checks have teeth: mutant A (`-j8`) fails the race check and the
+crt0-distinctness check (1 distinct hash over 4 modes), mutant B (`CC=`) fails the `816-tcc` check.
+The first v2 cart, `2608d904…`, is a product of shape A — a mode-mismatched driver — and is retired.
 
 Header dependencies are said out loud in `snes/Makefile`: the SDK's rules know
 only that one build stage comes from the one before it (`.ps` from `.c`, `.asm`
@@ -439,6 +498,51 @@ plays the game and reads it back:
 - `save_state` / `load_state` snapshot the machine, `mem_search_*` is Mesen2's
   cheat search over WRAM, `loop_probe` says whether the CPU is hung, and
   `wram_snapshot` gives a hash to diff two runs against.
+
+### The five manifests, replayed over MCP (2026-12-10)
+
+`snes.sh luna` needs the `luna` binary, and this machine has none — installing an emulator is not on
+the table — so that command is unrunnable here and the CI is the runner of record. What was done
+instead is the same schedule, driven by hand through `luna mcp` against the v2 cart, which at
+`0713d15` is byte-identical to the ROM of record (`ae5cb00a…`): `load_rom` (with
+`force_mapper: "lorom"`) + `load_symbols`, `set_joypad` on the manifest's frames, one
+`step_until_frame` per frame, then the asserts read out of the machine.
+
+The frame count is **offset by one**: the manifests' frames are power-on counts, and this MCP loop
+counts its own steps from the load, so a manifest's `53:0x1000` is applied by `set_joypad` before the
+loop's 54th step, and a manifest's `frames = 149` is read at the loop's 149th. The offset was
+measured, not assumed: the `death` schedule was replayed at four offsets (loop step = manifest frame
+
+- k, k = 1…4) and k = 1 is the one that meets the manifest's pins — 13 of 13 values and the pinned
+  picture — where k = 2, the offset calibrated on the retired `2608d904…` cart, meets 5 of 13.
+
+| Manifest          | What the record-exact cart answered, read out on 2026-12-10                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `boot` (frame 60) | `fbhash 814fec5dd107454d` — the pinned picture, exactly; `ui_game+0` 0, `+65` 0, `ui_screen` 0; `inidisp 0x0F`, `bgmode 1`; 12 680 non-zero VRAM bytes (pin: ≥ 5 000); the four `blocks` byte-for-byte (torch 164 at `09480`, torch 165 at `094a0`, the font's space glyph at `08000`, the CGRAM `0000` palette `42 0c ff 7f …` — the first 32 bytes, the 16 colours the pin names; luna returns 128 words, so the tail beyond the pin is padding); 64 sprite entries with a tile (pin: ≥ 1); WDM empty. **Passes, pixels included.**                                                                                                                                    |
+| `avoid` (120)     | health 20, `room_length` 4, deck 40, status 0, `must_complete_room` 1, potion 0, cursor 0, `ui_screen` 1 (8 of 8); sprite 0 at `x 0, y 32, tile 0x1E0, 16×16, priority 3`, exactly; 65 sprite entries with a tile (pin: 65); `inidisp 0x0F`; WDM empty; DMA as below.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `midroom` (120)   | `ui_screen` 1, `room_length` 3, deck 40, `must_complete_room` 0, cursor 0, `ui_message` `54 4f 4f 20` = "TOO LATE TO AVOID NOW" (9 of 9); 65 with a tile; `inidisp 0x0F`; WDM empty; DMA unsafe 0.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `room` (140)      | deck 37 (pin: 37–40), `room_length` 4 (pin: 1–4), 65 with a tile (pin: 64–65), WDM empty. Its checkpoint is read by polling `engaged_count` once per frame: the last frame with `engaged_count == 2` is loop frame 84 and reads `room_length` 2, deck 40, status 0 — the three pins. (Values at the _third_ arrival, frame 85, are `room_length` 3, deck 37; `room.toml`'s `at_symbol = "engage_card", hit = 3` fires on the call, before its effect, which is what makes 84 the frame to read.)                                                                                                                                                                         |
+| `death` (149)     | all thirteen `[asserts.values]` exact (13 of 13): health 0, status 2, `engaged_count` 3, `room_length` 1, deck 40, `must_complete_room` 0, `potion_used_this_room` 1, engaged 7 / 138 / 140, score bytes `74 ff` = −182, `ui_screen` 2; 65 with a tile; WDM empty; **`fbhash 5339b0e38e6e9055`, the pinned picture** — it is the frame-149 hash, and the sweep over the blink (frames 151–400) cycles 11 hashes with a 176-frame period, of which the pinned value appears 5 times. Its checkpoint reads health 8, `room_length` 2, deck 40, status 0, `engaged_count` 2, engaged 7 / 138 at loop frame 89, the last frame before the 2→3 transition at 90: 7 of 7 pins. |
+
+The DMA pins are measured with the trace drained every frame and capped (20 000 events): over the
+`avoid`, `midroom`, `room` and `death` schedules, **0** of 26 816 / 28 864 / 30 912 / 30 912 recorded
+DMA→VRAM bytes are written while the screen is drawn (`blank` false and `force_blank` false), so
+`unsafe_writes = 0` holds on all four. The vblank bound is met from the first drawn frame: the worst
+frame from frame 8 on is **2 048 bytes** — one 32×32 map's 1 024 words, at the bound, never over. The
+boot fill is the exception the bound does not cover: the crt0's VRAM clear moves 16 384 bytes in one
+frame (loop frame 3, `force_blank: true`), and loop frame 1 overflows the 20 000-event cap, so that
+one frame's DMA is not measured.
+
+`death.toml`'s checkpoint (`at_symbol = "engage_card"`, `hit = 3`) is verified as its values, not as
+its hit count: the seven pins above are read from the machine by polling each frame. `bp_add {kind:
+"exec", symbol: "engage_card", condition: "[ui_game+75] == 2"}` + `run_until_break` reported
+`hit: false` with `steps` at the cap and the PC elsewhere, i.e. the MCP breakpoint path did not stop
+the CPU here; `hit = 3` counting is the CLI's, and the CLI is not on this machine.
+
+Two MCP shapes worth knowing, from the same session: a DMA trace must be drained every frame and
+capped (20 000 events), because a whole-run trace overflows luna's 16 MiB stdout and kills the
+session; and `decode_sprites()`'s `visible` flag is false for every entry on this cart, so "visible"
+is counted as "entry with a non-zero tile", which is what reproduces the manifests' 64/65.
 
 ## CRT burn-in mitigation
 
@@ -605,6 +709,10 @@ A rule change is only finished when both sides are green: `npm test` and
    and `int` is 16-bit, so the engine uses `int16_t` for score and damage.
 2. **No package manager for the SDK** — PVSnesLib is a manual download + `$PVSNESLIB_HOME`.
    Mitigation: version pinned (4.8.0, checksum in this README) and `tools/snes.sh` mounts it.
+   Also mitigated since 2026-12-10: `tools/snes.sh sdk` builds the same pinned sources from a clone,
+   in the port's container, at an ISA floor the machine can run (see "Building"). Measured at
+   `0713d15`: that SDK's cartridge is byte-identical to the record's, and the banner says which SDK a
+   build used.
 3. **Toolchain maturity**: llvm-mos/OpenSNES are exciting but not settled; PVSnesLib is the
    safe default. Re-evaluate in a spike.
 4. **Asset pipeline is new territory** (bitplane conversion, palettes, VRAM budgeting) —
@@ -619,6 +727,16 @@ A rule change is only finished when both sides are green: `npm test` and
    refuses to run a mutant whose source text has moved.
 6. **No host compiler on SteamOS** (immutable system). Solved: everything builds in the podman
    container from `tools/Containerfile`.
+7. **`fmt-check` is red against a current image** (measured 2026-12-10 at `0713d15`). The image is
+   Arch rolling, and a rebuild moves its formatter: `clang-format 23.1.5` reports **4 055**
+   `code should be clang-formatted` diagnostics over **17 files** (1 169 in `common/test/test_rules.c`,
+   848 in `snes/test/test_ui.c`, 625 in `common/test/fixtures.c`, …) and `make fmt-check` exits 2 — in
+   a clean worktree at `0713d15`, i.e. at HEAD, and byte-identical to the same run on a toolchain
+   branch. The port's C was formatted by an older clang-format. `make fmt` is deliberately **not**
+   run here: 4 055 places over the port's C and the shared engine's C, and the engine compiles into
+   all three cartridges, so a reformat is a ROM-moving change that has to re-record three hashes, on
+   its own branch, with CI's v3 SDK. Not measured: how many bytes a reformat moves, and which
+   clang-format produced the current spelling.
 
 ## Suggested next steps
 

@@ -8,6 +8,8 @@
 #   ./snes/tools/snes.sh toolchain   # build the container image (once)
 #   ./snes/tools/snes.sh test        # host tests: rules engine + headless UI
 #   ./snes/tools/snes.sh rom         # build scoundrel.sfc
+#   ./snes/tools/snes.sh sdk         # build the PVSnesLib toolchain for this CPU, into
+#                                    # ~/scoundrel-snes-sdk (see tools/sdk-build.sh)
 #   ./snes/tools/snes.sh luna [args] # play the ROM on luna: build it, convert
 #                                    # the symbols, `luna test snes/tests`
 #   ./snes/tools/snes.sh mutation    # every wrong rule in tools/mutants.tsv,
@@ -15,10 +17,38 @@
 #   ./snes/tools/snes.sh fmt         # clang-format over the port's C (in the container)
 #   ./snes/tools/snes.sh fmt-check   # the same, as a gate: fails on unformatted C
 #   ./snes/tools/snes.sh clean       # remove build artifacts
+#
+# The SDK decides the cartridge's bytes, so the script names the one it uses. The
+# release-zip SDK needs x86-64-v3 (AVX2); a CPU without it - measured 2026-12-10 on
+# an i7-3615QM - gets SIGILL from the SDK's tools/816-opt, so `rom` stops. Build one
+# at -march=x86-64-v2 with `sdk` and select it with SNES_SDK=v2:
+#
+#   (unset)      ~/pvsneslib/pvsneslib - the release-zip SDK, the one the ROM of record
+#                came from (snes/README.md). Needs x86-64-v3.
+#   SNES_SDK=v2  ~/scoundrel-snes-sdk  - this script's build, -march=x86-64-v2, so it
+#                runs on a v2 CPU. Measured 2026-12-10 at 0713d15: its cartridge is
+#                byte-identical to the record's, ae5cb00a…, 262 144 B.
+#   PVSNESLIB_HOME=/path  wins over both.
+#
+# `sdk` writes to ~/scoundrel-snes-sdk at -march=x86-64-v2; SNES_SDK_OUT and
+# SNES_SDK_MARCH move that directory and that -march.
 set -euo pipefail
 
 IMAGE=${IMAGE:-scoundrel-toolchain}
-SDK=${PVSNESLIB_HOME:-$HOME/pvsneslib/pvsneslib}
+SDK_V2=${SNES_SDK_OUT:-$HOME/scoundrel-snes-sdk}
+if [ -n "${PVSNESLIB_HOME:-}" ]; then
+    SDK=$PVSNESLIB_HOME
+    SDK_WHY='PVSNESLIB_HOME'
+elif [ "${SNES_SDK:-prebuilt}" = v2 ]; then
+    SDK=$SDK_V2
+    SDK_WHY='SNES_SDK=v2, built at -march=x86-64-v2 by snes.sh sdk'
+elif [ "${SNES_SDK:-prebuilt}" = prebuilt ]; then
+    SDK="$HOME/pvsneslib/pvsneslib"
+    SDK_WHY='the release-zip SDK, x86-64-v3'
+else
+    echo "SNES_SDK=$SNES_SDK: expected v2, prebuilt, or unset"
+    exit 1
+fi
 LUNA=${LUNA:-luna}
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SNES="$ROOT/snes"
@@ -56,7 +86,9 @@ in_container() {
 }
 
 usage() {
-    sed -n '2,17p' "${BASH_SOURCE[0]}"
+    # The usage is the header comment: from the shebang line to the end of the file's prose, so a
+    # line added to the header shows up here without editing a range.
+    sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d'
     exit 1
 }
 
@@ -68,13 +100,38 @@ toolchain)
     # Dockerfile by default, and -f names it for both.
     "$RUNTIME" build -t "$IMAGE" -f "$SNES/tools/Containerfile" "$SNES/tools"
     ;;
+sdk)
+    # A toolchain for this CPU, built from the SDK's own sources at -march=$march (default
+    # x86-64-v2: the result runs on a v2, v3 or v4 CPU). The image carries the builders for it -
+    # cmake, flex, bison, patch, git (tools/Containerfile). The checkout is the PVSNESLIB_HOME the
+    # SDK's Makefiles install into, and it lives outside the repo; it survives the container, so a
+    # rebuild is incremental and `git -C "$SDK_V2" submodule status` names the pins.
+    march=${SNES_SDK_MARCH:-x86-64-v2}
+    label=""
+    [ "$RUNTIME" = podman ] && label=":Z"
+    mkdir -p "$SDK_V2"
+    echo "# $RUNTIME  -march=$march -> $SDK_V2"
+    "$RUNTIME" run --rm -v "$MOUNT_VOL" -v "$SDK_V2:/sdk$label" -w /src "$IMAGE" \
+        bash snes/tools/sdk-build.sh /sdk "$march"
+    echo "next: SNES_SDK=v2 ./snes/tools/snes.sh rom"
+    ;;
 test)
     echo "# $RUNTIME"
     in_container test make test
     ;;
 rom)
+    # The compiler is the provenance of the cartridge's bytes, so the build log names it: the SDK,
+    # its 816-tcc's hash, and the ISA note the loader checks. See the record in SNES_TASKS.md.
+    echo "# $RUNTIME  SDK: $SDK  ($SDK_WHY)"
+    if [ -f "$SDK/devkitsnes/bin/816-tcc" ]; then
+        sha256sum "$SDK/devkitsnes/bin/816-tcc" | sed 's|^|    |'
+        readelf -nW "$SDK/devkitsnes/bin/816-tcc" 2>/dev/null |
+            sed -n 's/.*x86 ISA needed: /    816-tcc requires x86 ISA: /p'
+    fi
     echo "# $RUNTIME"
     in_container src make "${@:2}"
+    ls -l "$SNES/scoundrel.sfc" | sed 's|^|    |'
+    sha256sum "$SNES/scoundrel.sfc" | sed 's|^|    |'
     ;;
 luna)
     # Play the ROM on luna. The ROM first (luna reads wlalink's .sym in the
