@@ -31,6 +31,47 @@ jobs:
 
       - run: npm run build
 
+      # The SNES port's C compiles only under 816-tcc, the 65816 compiler that ships
+      # inside PVSnesLib, and romdev has no 65816 C compiler (only the `asar` assembler).
+      # So this is the machine that gets those bytes: the SDK download is the one in
+      # `snes/README.md`, verified against its recorded hash, and `snes.sh` builds the
+      # port's own container image and runs `make` in it. The .sfc it leaves here is the
+      # ROM of record the cart below is built from, and the manifest pin records its hash.
+      - name: Build the SNES ROM
+        run: |
+          curl -sSL -o pvsneslib.zip \
+            https://github.com/alekmaul/pvsneslib/releases/download/4.8.0/pvsneslib_480_64b_linux_release.zip
+          echo '2ff760177c05fb1cf9f7eb33f5d430ffbac5bccaa90996d70f322f08405cee49  pvsneslib.zip' | sha256sum -c -
+          unzip -q pvsneslib.zip -d "$HOME/pvsneslib"
+          ./snes/tools/snes.sh toolchain
+          ./snes/tools/snes.sh rom
+
+      # Neither Game Boy nor Game Gear ROM is in git: `gb/*.gb` and `gamegear/*.gg`
+      # are build outputs, and `3a4cf03` made the Game Gear's an output too. No
+      # compiler is installed on this runner, so `scripts/roms-of-record.mjs` asks
+      # each port's own tool for its build manifest (`gb/tools/gb_rom.mjs --json`,
+      # `gamegear/tools/gg_rom.mjs --json`), has romdev's bundled WASM SDCC run it,
+      # then runs that port's header step and the step's own `--check`, and refuses
+      # any ROM that is not the pinned ROM of record. Without this step nothing below
+      # has a Game Boy or a Game Gear to compile. The SNES port is deliberately not
+      # a target of it: 816-tcc is not in romdev, so that ROM is the container step
+      # above.
+      - name: Build the ROMs of record
+        run: node scripts/roms-of-record.mjs
+
+      # The console ports the menu offers run in the browser inside a wasmcart, so the
+      # carts are part of the site. They are generated, not committed: this is where
+      # their bytes come from, built from the ports' own ROMs of record, and then
+      # checked against the pins in web/emulators/manifest.json. A port whose ROM is
+      # not on disk is skipped, and a stub whose pin is owed is reported - neither
+      # fails the deploy, because the page only offers carts in the manifest's `served`
+      # list, and by this point every port in that list has a ROM on disk.
+      - name: Build the emulator carts
+        run: npm run emulators:build
+
+      - name: Check the carts a browser would load
+        run: npm run emulators:check
+
       - name: Assemble the site
         run: |
           mkdir _site
