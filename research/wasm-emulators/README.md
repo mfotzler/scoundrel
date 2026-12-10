@@ -13,7 +13,10 @@ Game Boy's 1.1 ms, on a 60 fps budget of 16.7 ms, so it is a slower download and
 hotter page. What the browser cannot do yet is make any sound, on any of the three. The
 SNES port's cart is pinned and served as of 2026-12-10; its ROM comes from the port's own
 container (`snes/tools/snes.sh sdk` builds the SDK's tools for this CPU, the section
-below), and the deploy workflow builds the ROM there and the gate measures the cart.
+below), and the deploy workflow builds the ROM there and the gate measures the cart. For
+starting a new game in this shape, `../../WASM_PLAYBOOK.md` is the sequence — phases, gates,
+traps — and it cites every number here as Scoundrel's, measured on these carts on this
+toolchain, never as a baseline to copy.
 
 Every number below about a cart's bytes came from `scripts/emulator-carts.mjs`, which is
 the re-runnable measurement and the gate: `node scripts/emulator-carts.mjs --check`. The
