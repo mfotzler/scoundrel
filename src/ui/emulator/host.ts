@@ -54,6 +54,13 @@ export type Cart = {
   /** The frame as RGBA, top-down, `width * height * 4` bytes: a fresh view on
    * every call, in case the cart grew its memory and detached an older view. */
   pixels(): Uint8ClampedArray;
+  /** The cart's whole linear memory, as one `ArrayBuffer`: the framebuffer, the
+   * core's tables, and the cartridge's own RAM. The page draws and presses and never
+   * reads this; `scripts/pad_probe.mjs` does, because what a pad bit decides is on the
+   * cartridge's side of the core — the text `ui_message` holds is not recoverable from
+   * the pixels, which is how a face button got labelled with the other button's action.
+   * A fresh view on every call, for the same reason as `pixels()`. */
+  memory(): ArrayBuffer;
 };
 
 const arrayBuffer = (exported: unknown): ArrayBuffer => {
@@ -134,5 +141,6 @@ export const openCart = async (bytes: ArrayBuffer): Promise<Cart> => {
       callable('wc_render')();
     },
     pixels: () => new Uint8ClampedArray(buffer, fbPtr, width * height * 4),
+    memory: () => buffer,
   };
 };

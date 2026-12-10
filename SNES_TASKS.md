@@ -452,30 +452,91 @@ cartWarmup 0`), six sampled frames from ref 540 to ref 3600 (cart +4) each `exac
       12 `WC_BTN_*` bits (the handhelds' `x`/`y`/`l`/`r` had never been driven; they measure 0 and
       are recorded as such) and a `START_AT.snes`, `MEASURED.snes` and a `PortPad`. `START_AT.snes`
       is **7**, from a sweep of the START window - the same command reproduces the Game Boy's
-      recorded 8. The face bits come off the frame, not the header: `1<<0` is the screen's **A**
-      (13 479 bytes; engages), `1<<1` its **B** (11 979, and rows 8..13 are its `HEALTH`/`DECK` line) - the Game Gear's polarity, not the Game Boy's - and the button the help row calls **X**
-      (`ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE`) is the bit `wasmcart.h` names `WC_BTN_Y`
-      (`1<<3`, 13 684 bytes), while the bit it names `WC_BTN_X` (`1<<2`) moves **0 bytes**, as do L,
-      R and SELECT. `handle_input` (`src/ui/snes/ui.c:508-542`) reads no other key, so the page binds
-      `z`, `x`, `c`, the four arrows and Enter and promises nothing else; START is live mid-room
-      (`new_game()`), 13 333 bytes, so the hint says "mid-room too". `node scripts/pad_probe.mjs
---check` → `CHECK OK: 36 bit runs against the control on 3 pinned carts match the record; 16
-of them move no byte of the frame at all.`
+      recorded 8. The button the help row calls **X** (`ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE`)
+      is the bit `wasmcart.h` names `WC_BTN_Y` (`1<<3`, 13 684 bytes), while the bit it names
+      `WC_BTN_X` (`1<<2`) moves **0 bytes**, as do L, R and SELECT. `handle_input`
+      (`src/ui/snes/ui.c:508-542`) reads no other key, so the page binds `z`, `x`, `c`, the four
+      arrows and Enter and promises nothing else; START is live mid-room (`new_game()`, the room went
+      `81430483 → 88418240`), 13 333 bytes, so the hint says "mid-room too".
+- [x] **The face bits were first read wrong, and the fix is to read the cartridge.** The pixel rows
+      say `1<<0` moves 13 479 bytes and `1<<1` moves 11 979, and the first version of this bullet
+      read the bigger count as the bigger action: **A, engages**, with the Game Gear's polarity. It
+      is backwards - `1<<1` is the SNES's **A** (engage), the **Game Boy's** polarity - and a player
+      found it first: on the page `x` engaged the card beside a line that said `x is B and avoids`.
+      The rows cannot tell the two apart: both answers print on the same text row (199..206 in both
+      lists) and the rest of each list is the card band the room redraws either way. So the probe
+      reads the cart's own linear memory, out through the page's host - `Cart.memory()`, new on
+      `Cart` in `src/ui/emulator/host.ts`, read by the probe and never by the page - at the
+      addresses `snes/scoundrel.luna.sym` names: `7e:2054` `ui_message`, `7e:2000` `ui_game` (byte
+      0 `player.health`, byte 16 the room's first card, byte 20 its length), `7e:204c` `ui_cursor`.
+      Measured 2026-12-10 at frame 120 against a control with nothing held (control: message "",
+      health 20, cursor 0, room `81430483`): `1<<0` prints `YOU SLIPPED PAST THE ROOM`, health 20;
+      `1<<1` prints `THE 3S HITS YOU FOR 3`, health **17**, room length **4 → 3**; `1<<3` prints
+      `THAT WEAPON IS TOO WORN OUT`; `1<<2` prints nothing. An anchor is read first - `ui_screen` 1,
+      health 20, the weapon row starting `WEAPON: `, the control's message row empty - so a message
+      in a pressed run is that key's doing. The handhelds have no runtime text in RAM (what the probe
+      finds at `0x42d94` / `0xf39d1` is the compiled literals, identical every run), so their face
+      bits are read as the engine's number: bytes going `20 → 17` below the framebuffer. The Game
+      Boy pays 5 (`0xc074`, `0xc156`, `0x19175`, `0x1921f`, `0x19800`) on `1<<1` and 0 on `1<<0`;
+      the Game Gear pays 5 (`0xc088`, `0xc16a`, `0xd1ce`, `0xd1eb`, `0xdb00`) on `1<<0` and 0 on
+      `1<<1`. On the SNES that scan is weak - 1 byte at `0x78600` on an avoid, 3 on an engage - so
+      it is reported there and asserted nowhere.
+- [x] **The hint is built from promises, and the gate holds each one against the cart.** Every key in
+      `src/ui/emulator/pads.ts` is a four-tuple `[key, bit, promise, console name]` -
+      `['z', 1 << 1, 'engages', 'A']` - and `keysHint` renders the page's sentence from the table
+      (grouping keys that share a promise, pluralising its verb, naming the console's word in
+      parentheses), so no hand-written line can be right about `z` and wrong about `x`. The SNES
+      line the page now shows reads: z engages (A), x avoids (B), c fights with the weapon (X),
+      left and up move the cursor left, right and down move the cursor right, Enter starts a new
+      game mid-room too (START). The words in parentheses are the cartridges' help rows -
+      `A ENGAGE B AVOID` (`ui.c:366`) and `X FIGHT WITH WEAPON` (`ui.c:362`) - not the page's
+      invention. `node --max-old-space-size=12288 scripts/pad_probe.mjs --check` reads those
+      promises out of `dist/` (so the gate checks the table the page ships) and holds each one
+      against the cart: a key with no promise, a promise with no rule, and a promise the cart
+      refuses all fail by key name. The pass line and the failure lines it took to prove that
+      half has teeth are below this list. (The Game Boy's and Game Gear's promise "starts a new
+      game at the title" has no rule: the probe drives the carts mid-room, so that promise is
+      reported unchecked rather than passed.)
 - [x] **Teeth, measured by reversing the fix** (each restored afterwards): one byte of a lie about
-      the SNES weapon bit (13 684 → 13 683) exits 1 naming `snes y`; `START_AT.snes` 7 → 12 exits 1
-      with 8 problems; the face bits swapped in `src/ui/emulator/pads.ts` fails
-      `tests/emulator-pads.test.ts` (1 of 24). `START_AT.snes` 7 → 8 **passes**, because the control
-      run holds START too and a table of differences cancels a shift both runs share - so the gate
-      pins that count to a few frames and no further, which is written where a reader will find it.
+      the SNES weapon bit (13 684 to 13 683) exits 1 naming `snes y`; `START_AT.snes` 7 to 12 exits
+      1 with 8 problems; the face bits swapped in `src/ui/emulator/pads.ts` fails
+      `tests/emulator-pads.test.ts` (1 of 24 - the suite is 31 tests on the final tree).
+      `START_AT.snes` 7 to 8 **passes**, because the control run holds START too and a table of
+      differences cancels a shift both runs share - so the gate pins that count to a few frames and
+      no further, which is written where a reader will find it. The promise half has its own teeth,
+      measured 2026-12-10 the same way: swapping the SNES's `z`/`x` **promises** in `pads.ts`, bits
+      untouched so the keymap and the page's behaviour do not change, exits 1 with 2 problems (the
+      two lines quoted below). The pixel gate alone cannot see that failure: both bits' counts stay
+      exactly the record's.
+
+The gate passing, and the two runs that name a key by what the cartridge said. Measured
+2026-12-10, `node --max-old-space-size=12288 scripts/pad_probe.mjs --check` on the pinned carts
+(first line, exit 0), then with the SNES's `z`/`x` promises swapped in `src/ui/emulator/pads.ts`
+(second and third, exit 1):
+
+```
+CHECK OK: 36 bit runs against the control on 3 pinned carts match the record, and every bound
+key's promise was held by the cartridge; 16 of the bits move no byte of the frame at all,
+which is why those keys are not bound on that port.
+
+snes z (1<<1) promises "avoids", and the cartridge says message "THE 3S HITS YOU FOR 3",
+cursor 0, health 17, room 43048383 (the control: message "", cursor 0, health 20, room 81430483)
+
+snes x (1<<0) promises "engages", and the cartridge says message "YOU SLIPPED PAST THE ROOM",
+cursor 0, health 20, room 44c88482 (the control: message "", cursor 0, health 20, room 81430483)
+```
+
 - [x] **Served, not just built.** Re-measured on the dev server at :4173 through the page's own
       host: `snes emulators/snes.wasm 42698264B sha256match=true 256x224 litPixels=57344` - 57 344
       lit pixels is every pixel of the frame, the same fact as the `contentBox`. The two handheld
       rows reproduce their 2026-12-09 counts (19 711, 41 119). `curl -sI` on the carts:
       `content-type: application/wasm`, and no `content-encoding`, so the gzip column in the research
       doc is a local `gzip -9 -c`, not a transfer.
-- [x] `npm run check` on the final tree → exit 0, **237 tests in 15 files** (`tests/emulator-pads.test.ts`
-      24, `tests/web-scale.test.ts` 21; the SNES entered the scale file as data - its test count is
-      21 before and after - while the pad file gained the SNES bit and hint assertions).
+- [x] `npm run check` on the final tree → exit 0, **244 tests in 15 files** (`tests/emulator-pads.test.ts`
+      31, `tests/web-scale.test.ts` 21; the pad file gained the promise assertions, the per-port
+      face bits, the console names and a test that recomputes `keysHint` from the table, so a
+      hand-edited sentence cannot drift). The same gate measured 237 tests in 15 files earlier in
+      this phase, before the promise work; both counts are of their own tree.
 - [x] **A dead citation retired.** `research/wasm-emulators/README.md` cited
       "`snes/MENTAL_MODEL.md:205`" for 814 464 B of wasm / 140 356 B of `.wasc`. No such file is in
       the tree (`git ls-files '*MENTAL_MODEL*'` names only the Game Boy's and the Game Gear's), the

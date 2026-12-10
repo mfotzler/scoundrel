@@ -15,76 +15,92 @@
  * 1 << 8  1 << 9  1 << 10  1 << 11   WC_BTN_UP  DOWN  LEFT  RIGHT
  * ```
  *
- * **What a face bit does is not its name.** All three served carts were driven through
- * `openCart` in `host.ts` — the page's own channel, not a core romdev loaded — at the
- * same room card and the same frame, one bit at a time, and the bytes each bit moved
- * were read off the raw RGBA frames (`scripts/pad_probe.mjs`, twelve bits per cart and
- * a no-button control per cart, so 36 runs; the handhelds measured 2026-12-09 on
- * `web/emulators/gb.wasm` `734bfb59…` 1 866 015 B and `web/emulators/gamegear.wasm`
- * `473295b3…` 4 614 274 B, the SNES and the four bits those two had not been driven
- * with 2026-12-10 on `web/emulators/snes.wasm` `ff7bb5a0…` 42 698 264 B). A `byte` is
- * one pixel's red channel, so the count is a pixel count, and a `row` is a pixel row of
- * that frame — the SNES draws 8 px tall text, so a band like 183..190 is its text
- * row 23.
+ * **What a face bit does is not its name, and the pixels cannot tell you.** Each key
+ * below carries a promise — `z` *engages* — and the promise is checked against what the
+ * cartridge's own RAM says it did. `scripts/pad_probe.mjs` runs each served cart on the
+ * page's own channel (`openCart` in `host.ts`, not a core romdev loads), one bit at a
+ * time against a no-button control, and reads the cartridge's state out of the cart's
+ * linear memory: the served SNES cart keeps the 65816's WRAM at the address its linker
+ * gave it, so `ui_message` is linear `0x2054`, which is `7e:2054` in
+ * `snes/scoundrel.luna.sym`. The handhelds keep no text in RAM — their strings are
+ * drawn as tiles, and the ASCII in their memory is the compiled format literals — so
+ * their face bits are read as the engine's own number: the bytes that go `20 → 17`
+ * under the framebuffer, which is health being paid to the room. Measured on the pinned
+ * carts, that scan reads 5 bytes at `0xc074 0xc156 0x19175 0x1921f 0x19800` on the Game
+ * Boy's `1 << 1` and none on its `1 << 0`, and 5 bytes at `0xc088 0xc16a 0xd1ce 0xd1eb
+ * 0xdb00` on the Game Gear's `1 << 0` and none on its `1 << 1` — the same 20 → 17 the
+ * SNES pays at `ui_game` + 0. What a handheld's line *says* is not machine-checked on a
+ * handheld, and the gate says so on those rows rather than reporting a string match.
  *
- * | bit | Game Boy | Game Gear | SNES |
- * | --- | --- | --- | --- |
- * | `1 << 0` | its B: avoids. 829 bytes, rows 16..22, 48..54, 56..71, 96..102, 104..110; the card prints `THE ROOM WINS FAST` | its B1: engages. 1 496 bytes, rows 24..30, 64..103, 112..118, 120..126, 128..134; the mode line prints `ENGAGED: 5H 7S HITS YOU FOR 3` and the health line drops to 17/20 | its A: engages with the fist (`ui.c` `handle_input` → `engage(0)`). 13 479 bytes, rows 34, 36..91, 93, 111..118, 135..141, 183..190, 199..206 — the card band, the slot label, the card under the cursor, the row 23 line (`YOU MUST COMPLETE THIS ROOM`, `ui.c:368`) and the message row |
- * | `1 << 1` | its A: engages. 1 272 bytes, rows 0..6, 40..79, 88..94, 96..102, 104..110; `ENGAGED: 5H 7S HITS YOU FOR 3`, health 20/20 → 17/20 | its B2: avoids. 1 061 bytes, rows 40..46, 72..78, 80..95, 120..126, 128..134 | its B: avoids (`avoid()`). 11 979 bytes, rows 8..13, 34, 36..91, 93, 111..125, 135..141, 199..206 — including the `HEALTH %d/%d  DECK %d` row (text row 1, `ui.c:313`), which the other bits leave alone: the room answers an avoid |
- * | `1 << 2` | 0 bytes, no row moves | 0 bytes, no row moves | the header calls this `WC_BTN_X`; the cart answers nothing on it (its Y, and `handle_input` reads no `KEY_Y`). 0 bytes, no row moves |
- * | `1 << 3` | 0 bytes, no row moves | 0 bytes, no row moves | the header calls this `WC_BTN_Y`, and it is the SNES's **X**: engages with the weapon (`engage(1)`). 13 684 bytes, rows 34, 36..91, 93, 199..206 — the card band and the message row. The room's own name for this button is the line at `ui.c:362`, `X FIGHT WITH WEAPON: %d DAMAGE`, which that run did not print because it needs the cursor on a usable monster |
- * | `1 << 4`/`1 << 5` | 0 bytes each, no row moves | 0 bytes each, no row moves | its L and R: nothing. 0 bytes each, no row moves |
- * | `1 << 6` | START: at the title it deals a game (see `START_AT`); held at frame 90, mid-room, it moves 0 bytes | same: 0 bytes mid-room | START: at the title it deals a game, and **mid-room it deals a new one** — 13 333 bytes, rows 34, 36..91, 93, 111..118, 135..141. Its `handle_input` calls `new_game()` on START outside the title and game-over screens; the handhelds read START on the title only, which is why the same bit moves 0 bytes there |
- * | `1 << 7` | its SELECT: 230 bytes, rows 80..86, printing `FIGHT WITH WEAPON` on the weapon line | nothing: 0 bytes, no row of the frame moves | nothing: 0 bytes, no row moves |
- * | `1 << 8` | the cursor box: 224 bytes, rows 40..47 and 72..79 | its weapon switch: 228 bytes, rows 104..110, printing `FIGHT WITH WEAPON` | the cursor: 12 503 bytes, rows 34, 36..91, 93, 96..111, 121..125, 136..138 |
- * | `1 << 9` | the cursor box: 224 bytes, rows 40..47 and 72..79 | nothing: 0 bytes | the cursor: 12 699 bytes, rows 34, 36..91, 93, 96..111, 121..125, 135..141 |
- * | `1 << 10` | the cursor box: 224 bytes, rows 40..47 and 72..79 | the cursor box: 224 bytes, rows 65..72 and 97..104 | the cursor: 12 503 bytes, byte for byte what `1 << 8` moved |
- * | `1 << 11` | the cursor box: same as `1 << 8` | the cursor box: same as `1 << 10` | the cursor: 12 699 bytes, same as `1 << 9` |
+ * Measured 2026-12-10 on the three carts the manifest pins, one bit held for three
+ * frames at frame 90 (`120` for the SNES) against the same run holding nothing, read at
+ * frame 120:
  *
- * On the Game Boy all four arrows move the cursor and nothing else, because its
- * `handle_input` reads UP with LEFT and DOWN with RIGHT — which is why those four rows
- * are the identical byte count. The SNES reads the same two pairs, so its `1 << 8` and
- * `1 << 10` are byte for byte the same run (12 503) and `1 << 9` and `1 << 11` are the
- * other pair (12 699). The Game Gear reads only LEFT and RIGHT, so only those two move
- * its cursor (the same 224 bytes, 24 px lower because its layout sits lower), UP is its
- * weapon switch and DOWN moves nothing.
+ * | bit | What the cartridge does with it |
+ * | --- | --- |
+ * | `1 << 0` | Game Boy: 829 pixels and the health scan pays **nothing** — its B, the avoid, the line `gb/src/ui/gb/play.c:200` prints as `YOU SLIPPED PAST THE ROOM`. Game Gear: **5 bytes go 20 → 17** — its B1, the engage. SNES: prints `YOU SLIPPED PAST THE ROOM` — **its B, the avoid** |
+ * | `1 << 1` | Game Boy: **5 bytes go 20 → 17** — its A, the engage, `THE <card> HITS YOU FOR <n>` at `gb/src/ui/gb/play.c:97`. Game Gear: 1 061 pixels and **no byte** of health — its B2, the avoid. SNES: prints `THE 3S HITS YOU FOR 3`, health 20 → 17 at linear `0x2000`, the room 4 cards → 3 — **its A, the engage** |
+ * | `1 << 2` | Nothing on any of the three: no text, no health, 0 moved pixels. It is the SNES's Y, and `snes/src/ui/snes/ui.c` reads no `KEY_Y` |
+ * | `1 << 3` | SNES: prints `THAT WEAPON IS TOO WORN OUT` — **its X**, the weapon attack, the row `ui.c:362` names `X FIGHT WITH WEAPON: %d DAMAGE`. The two handhelds answer nothing on it |
+ * | `1 << 4` `1 << 5` | Its L and R: nothing on any cart |
+ * | `1 << 6` | START. Game Boy and Game Gear: only at the title; mid-room 0 bytes. SNES: **mid-room it deals a new game too** — the room's four cards change (`ui.c` calls `new_game()` on START outside the title and game-over screens) |
+ * | `1 << 7` | Game Boy's SELECT: 230 pixels on the weapon row, where `gb/src/ui/gb/screen.c:596` prints `WEAPON <name>`. Game Gear has no SELECT. SNES: nothing — the console has the button, this cartridge answers no action on it |
+ * | `1 << 8` `1 << 10` | Game Boy: the cursor box. Game Gear: only `1 << 10` moves the cursor; `1 << 8` is its weapon switch. SNES: `ui_cursor` 0 → 3, one card left. All three read UP with LEFT, which is why the pair is one action |
+ * | `1 << 9` `1 << 11` | The same pair going right. Game Gear answers neither (its `handle_input` reads only LEFT and RIGHT); the SNES moves `ui_cursor` 0 → 1 |
  *
- * The face-button polarity is reversed between the two handhelds, and the SNES agrees
- * with the Game Gear: `1 << 0` engages and `1 << 1` avoids on the SNES and the Game
- * Gear, and the other way round on the Game Boy. No header predicts any of it:
- * `wasmcart.h` names bit 0 `WC_BTN_A`, `gb/gb_shim.h` names A `0x01`,
- * `gamegear/src/ui/gg/gg_shim.h` names B1 `0x10`, and `pvsneslib`'s `KEY_A` is `0x0080`
- * in a 16-bit word — the recompiled SNES cart's pad shim is what re-maps the 32-bit
- * wasmcart mask into that word, and it is what the measurement reads. Each core re-maps
- * the mask into its own device's button order, and those orders differ, so the polarity
- * is only knowable by measurement. That is why this file has one table per port rather
- * than one table, why the key hints are per-port, and why `scripts/pad_probe.mjs` exists:
- * a key bound to the wrong bit presses the other cartridge's face button. The SNES has
- * the sharpest case: `wasmcart.h` calls `1 << 2` `WC_BTN_X`, and on the served cart
- * that bit moves nothing, while `1 << 3`, which the header calls Y, is the button the
- * screen calls X.
+ * So the SNES has the Game Boy's face polarity, not the Game Gear's: `1 << 0` is its B
+ * and `1 << 1` is its A, while the Game Gear's `1 << 0` is the engaging B1. And the
+ * SNES's X is on the bit the header calls Y, on the cart that answers nothing on the
+ * bit the header calls X. No header predicts any of it — `wasmcart.h` names bit 0
+ * `WC_BTN_A`, `gb/gb_shim.h` names A `0x01`, `gamegear/src/ui/gg/gg_shim.h` names B1
+ * `0x10`, `pvsneslib`'s `KEY_A` is `0x0080` in a 16-bit word — and each core re-maps the
+ * 32-bit mask into its own device's order, so the mapping is only knowable by reading
+ * the cartridge.
  *
- * The words in the rows are what the cartridges themselves print — `gb/src/ui/gb/play.c`,
- * `gamegear/src/ui/gg/play.c` and `snes/src/ui/snes/ui.c` `handle_input` name the pads
- * they read, and the help rows at `gb/src/ui/gb/screen.c:575` (`A ENGAGE  B AVOID`,
- * `SEL WEAPON`), `gamegear/src/ui/gg/screen.c:631` (`B1 ENGAGE  B2 AVOID`, `UP WEAPON`)
- * and `snes/src/ui/snes/ui.c:366,362` (`A ENGAGE   B AVOID   START NEW`, `X FIGHT WITH
- * WEAPON`) name them again for the player. The page's hint lines reuse those words,
- * because they are the only names for those actions that both the screen and the page
- * agree on.
+ * This table was wrong once, and the way it went wrong is the reason it is read from
+ * RAM now. The first SNES table (2026-12-10, same carts) bound `z` to `1 << 0` as
+ * "engages" and `x` to `1 << 1` as "avoids", from the pixel rows each bit moved: 13 479
+ * and 11 979, with row lists differing in the top line and the weapon row. Both of those
+ * bits print their answer on the same text row, so the rows could not tell an engage
+ * from an avoid, and the labels were a guess from the header's names. On the page, `x`
+ * engaged the card and `z` avoided it — the opposite of the line the page was showing.
+ * A `bytes` count is a pixel count and a `row` is a pixel row; neither is a verb.
+ *
+ * The words in the promises are the cartridges' own: `handle_input` in each port's
+ * `play.c`/`ui.c` names the pads it reads, and the help rows the screens print —
+ * `gb/src/ui/gb/screen.c:575` (`A ENGAGE  B AVOID`, `SEL WEAPON`),
+ * `gamegear/src/ui/gg/screen.c:631` (`B1 ENGAGE  B2 AVOID`, `UP WEAPON`),
+ * `snes/src/ui/snes/ui.c:366,362` (`A ENGAGE   B AVOID   START NEW`, `X FIGHT WITH
+ * WEAPON`) — name them for the player, and they are the words in the hint's
+ * parentheses. `keysHint` builds the line from the promises below, so the sentence a
+ * player reads and the bit a key sends are the same data: a promise nothing is measured
+ * against, a key with no promise, or a console name the bit does not answer, fails
+ * `scripts/pad_probe.mjs --check` by name.
  */
 
-/** A port's pad: which keys it answers, and what to tell the player about them.
+/** One key: the bit it sends, the one action the page promises it does, and what the
+ * cartridge's own help rows call that button.
+ *
+ * The promise is a third-person verb phrase (`z engages`), said in the cartridge's own
+ * words, because `scripts/pad_probe.mjs --check` maps it to what the cartridge has to
+ * print for the promise to be true — `engages` means the cart prints a line saying a
+ * card hit the player, `avoids` means it says the room was slipped past. The name is the
+ * console's word for the bit (`A`, `SELECT`, `D-pad`), which is what a player with a
+ * pad on the desk is looking for; the hint puts it in parentheses after the promise. */
+type KeyBinding = [key: string, bit: number, promise: string, consoleName?: string];
 
- * Matched against `KeyboardEvent.key` lower-cased, because the same physical key
+/** A port's pad: which keys it answers, and what to tell the player about them. */
+type PortPad = { keys: KeyBinding[] };
+
+/** Matched against `KeyboardEvent.key` lower-cased, because the same physical key
  * arrives as `Z` or `z` and a phone's on-screen keyboard sends `enter` where a
  * desktop sends `Enter`. A `Map` rather than an object literal so a key named
- * `constructor` is no key at all instead of an inherited one.
+ * `constructor` is no key at all instead of an inherited one — the same reason the
+ * tables below are `Map`s, and `DISPLAY` is one too.
  *
  * A table per port rather than one table with a port argument sprinkled through it:
  * a button that does not exist on one cartridge must not be reachable on it, and
  * `press` reports an unbound key as unbound. */
-type PortPad = { keys: [string, number][]; hint: string };
 
 /** A Game Boy's pad, in its screen's own words — `A ENGAGE  B AVOID` and
  * `SEL WEAPON START NEW` (`gb/src/ui/gb/screen.c:575-576`). All four arrow keys move
@@ -98,18 +114,15 @@ type PortPad = { keys: [string, number][]; hint: string };
  * `KeyboardEvent.key`, which spells both of them `Shift` — see `padKey` below. */
 const GB: PortPad = {
   keys: [
-    ['z', 1 << 0], // its B: avoid
-    ['x', 1 << 1], // its A: engage
-    ['shift', 1 << 7], // its SELECT: the weapon line
-    ['arrowleft', 1 << 10], // cursor −1
-    ['arrowup', 1 << 8], // cursor −1, the same branch as LEFT
-    ['arrowright', 1 << 11], // cursor +1
-    ['arrowdown', 1 << 9], // cursor +1, the same branch as RIGHT
-    ['enter', 1 << 6], // its START: a new game
+    ['x', 1 << 1, 'engages', 'A'], // the card hits the player: 5 bytes go 20 → 17
+    ['z', 1 << 0, 'avoids', 'B'], // 829 pixels and no health paid
+    ['shift', 1 << 7, 'toggles the weapon line', 'SELECT'], // 230 pixels on the weapon row
+    ['arrowleft', 1 << 10, 'moves the cursor left'], // cursor −1
+    ['arrowup', 1 << 8, 'moves the cursor left'], // cursor −1, the same branch as LEFT
+    ['arrowright', 1 << 11, 'moves the cursor right'], // cursor +1
+    ['arrowdown', 1 << 9, 'moves the cursor right'], // cursor +1, the same branch as RIGHT
+    ['enter', 1 << 6, 'starts a new game at the title', 'START'], // 0 moved bytes mid-room
   ],
-  hint:
-    'Left, right, up and down move the cursor, x is A and engages, z is B and avoids, ' +
-    'right Shift is SELECT and toggles the weapon, Enter starts a new game.',
 };
 
 /** A Game Gear's pad, in its screen's own words — `B1 ENGAGE  B2 AVOID` and
@@ -122,78 +135,63 @@ const GB: PortPad = {
  * both keys were measured moving no byte of the frame at all. */
 const GAMEGEAR: PortPad = {
   keys: [
-    ['z', 1 << 0], // its B1: engage
-    ['x', 1 << 1], // its B2: avoid
-    ['arrowup', 1 << 8], // its weapon switch, not a cursor move
-    ['arrowleft', 1 << 10], // cursor −1
-    ['arrowright', 1 << 11], // cursor +1
-    ['enter', 1 << 6], // its START: a new game
+    ['z', 1 << 0, 'engages', 'B1'], // 5 bytes go 20 → 17
+    ['x', 1 << 1, 'avoids', 'B2'], // 1 061 pixels and no health paid
+    ['arrowup', 1 << 8, 'switches the weapon', 'UP'], // its weapon switch, not a cursor move
+    ['arrowleft', 1 << 10, 'moves the cursor left'], // cursor −1
+    ['arrowright', 1 << 11, 'moves the cursor right'], // cursor +1
+    ['enter', 1 << 6, 'starts a new game at the title', 'START'], // 0 moved bytes mid-room
   ],
-  hint:
-    'Left and right move the cursor, up toggles the weapon, ' +
-    'z is B1 and engages, x is B2 and avoids, Enter starts a new game.',
 };
 
 /** A SNES's pad, in its screen's own words — `A ENGAGE   B AVOID   START NEW` and
- * `X FIGHT WITH WEAPON` (`snes/src/ui/snes/ui.c:366,373`).
+ * `X FIGHT WITH WEAPON` (`snes/src/ui/snes/ui.c:366,362`).
  *
- * The face polarity is the Game Gear's, not the Game Boy's: `z` engages, `x` avoids —
- * measured 2026-12-10 on `web/emulators/snes.wasm` `ff7bb5a0…` 42 698 264 B, at
- * `START_AT` 7, one bit held at frames 90..92 against a run that holds nothing, read at
- * frame 120 (`scripts/pad_probe.mjs`).
+ * `z` engages and `x` avoids, and the bits run the other way from the names: `1 << 1`
+ * prints the hit and pays the health, `1 << 0` prints `YOU SLIPPED PAST THE ROOM`. See
+ * the header of this file for the measurement, and for the first table's swapped pair.
  *
- * Two things this port does that the handhelds do not, both of them measured and both
- * of them the reason its table is its own:
+ * Two things this port does that the handhelds do not, and both are why its table is
+ * its own:
  *
  * - `c` is the third face button. The bit that fights with the weapon is `1 << 3`, which
- *   `wasmcart/include/wasmcart.h` names `WC_BTN_Y`, and the bit it names `WC_BTN_X`
- *   (`1 << 2`) moves 0 bytes; `ui.c`'s `handle_input` reads `KEY_X` and no `KEY_Y`, so
- *   the served cart's shim answers the screen's X on bit 3. Keying `c` to `1 << 2` would
- *   be a key that does nothing, on the row the help text says to press.
- * - START is live mid-room. `1 << 6` moved 13 333 bytes at frame 120 — its
- *   `handle_input` calls `new_game()` on START outside the title and game-over screens,
- *   where the Game Boy and the Game Gear read START on the title only and move 0 bytes
- *   mid-room. The hint says so, because the page's Enter is that button and a player
- *   who means to pause loses the run.
+ *   `wasmcart/include/wasmcart.h` names `WC_BTN_Y`; the bit it names `WC_BTN_X`
+ *   (`1 << 2`) prints nothing at all. Keying `c` to `1 << 2` would be a key that does
+ *   nothing, on the row the help text says to press.
+ * - `Enter` is START, and mid-room START deals a new game: the room's four cards change.
+ *   The handhelds read START on the title only, so their Enter is safe and this one is
+ *   not, and the promise says so.
  *
- * All four arrows are bound: `1 << 8` and `1 << 10` moved byte for byte the same
- * 12 503 pixels, and `1 << 9` and `1 << 11` the same 12 699, because `handle_input`
- * reads `KEY_LEFT | KEY_UP` as one branch and `KEY_RIGHT | KEY_DOWN` as the other. The
- * bits that moved nothing are not bound: `1 << 2` (its Y), `1 << 4`/`1 << 5` (its L and
- * R) and `1 << 7` (its SELECT — a SNES has one, and this cartridge answers no action
+ * The bits that print nothing are not bound: `1 << 2` (its Y), `1 << 4`/`1 << 5` (its L
+ * and R) and `1 << 7` (its SELECT — a SNES has one, and this cartridge answers no action
  * on it, so binding a key to it would promise a button that is not there). */
 const SNES: PortPad = {
   keys: [
-    ['z', 1 << 0], // its A: engage
-    ['x', 1 << 1], // its B: avoid
-    ['c', 1 << 3], // its X: fight with the equipped weapon
-    ['arrowleft', 1 << 10], // cursor −1
-    ['arrowup', 1 << 8], // cursor −1, the same branch as LEFT
-    ['arrowright', 1 << 11], // cursor +1
-    ['arrowdown', 1 << 9], // cursor +1, the same branch as RIGHT
-    ['enter', 1 << 6], // its START: a new game, mid-room included
+    ['z', 1 << 1, 'engages', 'A'], // `THE 3S HITS YOU FOR 3`, health 20 → 17 at `0x2000`
+    ['x', 1 << 0, 'avoids', 'B'], // `YOU SLIPPED PAST THE ROOM`, health untouched
+    ['c', 1 << 3, 'fights with the weapon', 'X'], // `THAT WEAPON IS TOO WORN OUT`
+    ['arrowleft', 1 << 10, 'moves the cursor left'], // `ui_cursor` 0 → 3
+    ['arrowup', 1 << 8, 'moves the cursor left'], // `ui_cursor` 0 → 3, the same branch as LEFT
+    ['arrowright', 1 << 11, 'moves the cursor right'], // `ui_cursor` 0 → 1
+    ['arrowdown', 1 << 9, 'moves the cursor right'], // `ui_cursor` 0 → 1, the same branch as RIGHT
+    ['enter', 1 << 6, 'starts a new game mid-room too', 'START'], // its START calls `new_game()`
   ],
-  hint:
-    'Left, right, up and down move the cursor, z is A and engages, x is B and avoids, ' +
-    'c is X and fights with the weapon, Enter is START and starts a new game — mid-room too.',
 };
 
 /** A port the manifest may add later (the manifest's N64 entry has no measured cart, so
  * it is not served) gets the buttons every cartridge is known to answer, a hint that
- * claims nothing about what its face buttons do, and no invented extras. A first
- * measurement of a new port is a table of its own, with what each bit moved
- * recorded beside it. */
+ * promises nothing it has not measured, and no invented extras. A first measurement of
+ * a new port is a table of its own, with what each bit did recorded beside it. */
 const UNSWEPT: PortPad = {
   keys: [
-    ['z', 1 << 0],
-    ['x', 1 << 1],
-    ['arrowup', 1 << 8],
-    ['arrowdown', 1 << 9],
-    ['arrowleft', 1 << 10],
-    ['arrowright', 1 << 11],
-    ['enter', 1 << 6],
+    ['z', 1 << 0, 'is the first face button'],
+    ['x', 1 << 1, 'is the second face button'],
+    ['arrowup', 1 << 8, 'moves the cursor up'],
+    ['arrowdown', 1 << 9, 'moves the cursor down'],
+    ['arrowleft', 1 << 10, 'moves the cursor left'],
+    ['arrowright', 1 << 11, 'moves the cursor right'],
+    ['enter', 1 << 6, 'starts a new game'],
   ],
-  hint: 'Left, right, up and down move the cursor, z and x are the face buttons, Enter starts a new game.',
 };
 
 /** The three carts this page serves, by the id `web/emulators/manifest.json` gives them.
@@ -205,16 +203,15 @@ const PORTS = new Map<string, PortPad>([
   ['snes', SNES],
 ]);
 
-/** The table one port answers, plus the unswept table for a port this file has not
- * measured. Both are built once, at module load: opening and putting away a cartridge
- * must not rebuild a table it already has. */
+/** The tables, built once, at module load: opening and putting away a cartridge must
+ * not rebuild a table it already has. */
 const TABLES = new Map<string, Map<string, number>>(
   [...PORTS.entries()].map(([port, pad]): [string, Map<string, number>] => [
     port,
-    new Map(pad.keys),
+    new Map(pad.keys.map(([key, bit]) => [key, bit])),
   ]),
 );
-const UNSWEPT_TABLE = new Map(UNSWEPT.keys);
+const UNSWEPT_TABLE = new Map(UNSWEPT.keys.map(([key, bit]) => [key, bit]));
 const tableFor = (port: string): Map<string, number> => TABLES.get(port) ?? UNSWEPT_TABLE;
 const padFor = (port: string): PortPad => PORTS.get(port) ?? UNSWEPT;
 
@@ -225,11 +222,59 @@ export const bitFor = (port: string, key: string): number =>
 /** The keys one port answers, as the list its hint is expected to name. */
 export const boundKeys = (port: string): string[] => [...tableFor(port).keys()];
 
-/** What the page tells the player about one port's pad. The wording follows the
- * cartridge's own help rows: a line that names no key for an action is a line the
- * player cannot follow, and a line that promises a button the cartridge has not got
- * is a lie about its hardware. */
-export const keysHint = (port: string): string => padFor(port).hint;
+/** What one port's pad promises, key by key: the data the hint is built from and the
+ * data `scripts/pad_probe.mjs --check` holds against the cartridge's own RAM. Exported
+ * for that script, so a promise is stated once — in this file — and read, not copied,
+ * by the gate that proves it. */
+export const padPromises = (port: string): KeyBinding[] => padFor(port).keys;
+
+/** The name of a key in the sentence the player reads. `shift` is the right Shift
+ * because `padKey` binds only that side, and an arrow key is named by its direction:
+ * a hint that says `arrowleft` is a hint the player has to translate. A `Map` for the
+ * same reason the tables are. */
+const DISPLAY = new Map<string, string>([
+  ['enter', 'Enter'],
+  ['shift', 'right Shift'],
+  ['arrowleft', 'left'],
+  ['arrowright', 'right'],
+  ['arrowup', 'up'],
+  ['arrowdown', 'down'],
+]);
+const display = (key: string): string => DISPLAY.get(key) ?? key;
+
+/** Keys as the subject of a sentence: `z`, `left and up`, `left, up and right`. */
+const subject = (keys: string[]): string =>
+  keys.length === 1 ? keys[0] : `${keys.slice(0, -1).join(', ')} and ${keys[keys.length - 1]}`;
+
+/** The same promise said of more than one key: `z engages` and `x engages` become
+ * `z and x engage`. Every promise in these tables is a verb phrase in the third person
+ * singular, so the plural is the same phrase without the ending — and the ending is
+ * `es`, not `s`, after `sh`, `ch`, `x`, `s` and `z`: `switches the weapon` becomes
+ * `switch the weapon`, not `swithe the weapon`. */
+const plural = (promise: string): string =>
+  /(sh|ch|x|s|z)es\b/.test(promise) ? promise.replace(/es\b/, '') : promise.replace(/s\b/, '');
+
+/** What the page tells the player about one port's pad, built from the promises in that
+ * port's table: a key with no promise, or a promise no key has, cannot appear.
+ *
+ * The wording is the cartridge's, and the sentence is a listing of the table in the
+ * table's own order, because a hint written by hand next to a table drifts from it —
+ * the SNES hint was right about `z` and `x` while the bits were swapped, which is the
+ * most a hand-written line can be right by: one half of it true. */
+export const keysHint = (port: string): string => {
+  const groups: { keys: string[]; promise: string; name?: string }[] = [];
+  for (const [key, , promise, name] of padFor(port).keys) {
+    const group = groups.find((g) => g.promise === promise);
+    if (group === undefined) groups.push({ keys: [display(key)], promise, name });
+    else group.keys.push(display(key));
+  }
+  return `${groups
+    .map((g) => {
+      const said = `${subject(g.keys)} ${g.keys.length > 1 ? plural(g.promise) : g.promise}`;
+      return g.name === undefined ? said : `${said} (${g.name})`;
+    })
+    .join(', ')}.`;
+};
 
 /** The table entry a key event names, which is not always its `key`.
  *

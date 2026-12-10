@@ -569,23 +569,44 @@ web/emulators/snes.wasm, reference:snes/scoundrel.sfc, auto:true})` → `VERIFIE
   `reasons: []`, `stateIdentical: true`, alignment `offset: 4`, six sampled frames (ref
   540…3600, cart +4) each `exactPct: 100` over 57 344 of 57 344 pixels, and `differ: 0` in
   every region compared — wram 131 072, vram 65 536, cgram 512, oam 544, aram 65 536.
-- **`npm run emulators:pads`** → 36 bit runs (12 bits x 3 carts) against a control run on
-  the pinned carts, all matching the record in `scripts/pad_probe.mjs`.
+- **`npm run emulators:pads`** (`node --max-old-space-size=12288 scripts/pad_probe.mjs
+--check`) → `CHECK OK: 36 bit runs against the control on 3 pinned carts match the record,
+and every bound key's promise was held by the cartridge; 16 of the bits move no byte of the
+frame at all, which is why those keys are not bound on that port.` 12 bits x 3 carts, each
+  pressed against a control run, on the bytes the manifest pins — and the promises the page
+  makes are read out of `dist/` and checked against what the cartridge printed.
 - **served, not just built**: fetched off the dev server on :4173, the URL, bytes, hash,
   frame and a driven 300-frame run give `snes emulators/snes.wasm 42698264B
 sha256match=true 256x224 litPixels=57344` — 57 344 lit pixels is every pixel of the frame.
 
-Two findings that only the cart gives, both in the port's terms:
+Three findings that only the cart gives, all in the port's terms:
 
 - **the pad**. START is port frame **7** (the same window sweep that reproduces the Game
-  Boy's recorded 8), and the mask is not the port's mask: `1<<0` is the screen's **A**
-  (engage), `1<<1` its **B** (avoid) — the Game Gear's polarity, not the Game Boy's — and
-  the button the help row calls **X** (`ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE`) is the
-  bit `wasmcart.h` names `WC_BTN_Y`, `1<<3`, while the bit it names `WC_BTN_X`, `1<<2`,
-  moves **0 bytes**, as do L, R and SELECT. `handle_input` (`src/ui/snes/ui.c:508-542`)
-  reads `KEY_START`, `KEY_LEFT|KEY_UP`, `KEY_RIGHT|KEY_DOWN`, `KEY_A`, `KEY_X`, `KEY_B` and
-  nothing else, so the page binds `z`, `x`, `c`, the four arrows and Enter and promises the
-  player no other button. START is live mid-room (`new_game()`), which the hint says.
+  Boy's recorded 8), and the mask is not the port's mask: the button the help row calls **X**
+  (`ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE`) is the bit `wasmcart.h` names `WC_BTN_Y`,
+  `1<<3`, while the bit it names `WC_BTN_X`, `1<<2`, moves **0 bytes**, as do L, R and
+  SELECT. `handle_input` (`src/ui/snes/ui.c:508-542`) reads `KEY_START`, `KEY_LEFT|KEY_UP`,
+  `KEY_RIGHT|KEY_DOWN`, `KEY_A`, `KEY_X`, `KEY_B` and nothing else, so the page binds `z`,
+  `x`, `c`, the four arrows and Enter and promises the player no other button. START is live
+  mid-room (`new_game()`; the room went `81430483 → 88418240`), which the hint says.
+- **the face bits, read from the cartridge, not the picture.** The first reading of the pixel
+  rows had this backwards — 13 479 bytes for `1<<0` against 11 979 for `1<<1`, and the bigger
+  count read as the bigger action — and the page shipped a line saying `x is B and avoids`
+  beside a key that engaged the card. A row list cannot tell an engage from an avoid: both
+  answers print on the same text row (199..206 in both lists). So the probe reads the cart's
+  own linear memory through the page's host (`Cart.memory()`, new on `Cart` in
+  `src/ui/emulator/host.ts`, read by the probe and never by the page) at the addresses
+  `snes/scoundrel.luna.sym` names: `7e:2054` `ui_message`, `7e:2000` `ui_game` (byte 0
+  `player.health`, byte 20 the room's length), `7e:204c` `ui_cursor`. Measured 2026-12-10 at
+  frame 120 against a control that prints nothing and holds health 20: `1<<0` →
+  **`YOU SLIPPED PAST THE ROOM`**, health 20 (that is the SNES's **B**, avoid); `1<<1` →
+  **`THE 3S HITS YOU FOR 3`**, health **17**, room length **4 → 3** (its **A**, engage) — the
+  **Game Boy's** polarity, not the Game Gear's; `1<<3` → `THAT WEAPON IS TOO WORN OUT`;
+  `1<<2` → nothing. The hint the player reads is built from the table's promises, with the
+  console's own words from the help rows — `z engages (A), x avoids (B), c fights with the
+weapon (X)` — and the gate fails by key name when a promise and the cartridge disagree:
+  swapping the two promises in `src/ui/emulator/pads.ts` (bits untouched, so the page behaves
+  identically) exits 1 with 2 problems naming `snes z` and `snes x`.
 - **the sound**: the cart is silent because the port has no sound code —
   `grep -rn "sfx\|SFX\|sound_play\|spc700\|SPC700\|dsp" src Makefile hdr.asm` prints
   nothing — so `peakSample: 0` and the manifest's `hasAudio: false` are honest, and the fix

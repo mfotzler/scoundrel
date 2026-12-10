@@ -212,18 +212,48 @@ the four bits the handhelds had never been given are from 2026-12-10, against
 `web/emulators/gb.wasm` `734bfb59…` (1 866 015 B), `web/emulators/gamegear.wasm`
 `473295b3…` (4 614 274 B) and `web/emulators/snes.wasm` `ff7bb5a0…` (42 698 264 B):
 
-| bit          | Game Boy                                                                                                         | Game Gear                                                                                                                                 | SNES                                                                                                                                                                                                                                                                                                            |
-| ------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `1 << 0`     | its B: avoids. 829 bytes at rows 16..22, 48..54, 56..71, 96..102, 104..110; the card prints `THE ROOM WINS FAST` | its B1: engages. 1 496 bytes at rows 24..30, 64..103, 112..118, 120..126, 128..134; `ENGAGED: 5H 7S HITS YOU FOR 3`, health 20/20 → 17/20 | its A: engages. 13 479 bytes at rows 34, 36..91, 93, 111..118, 135..141, 183..190, 199..206 — the card band, the cursor box, text row 23 and the message row                                                                                                                                                    |
-| `1 << 1`     | its A: engages. 1 272 bytes at rows 0..6, 40..79, 88..94, 96..102, 104..110                                      | its B2: avoids. 1 061 bytes at rows 40..46, 72..78, 80..95, 120..126, 128..134                                                            | its B: avoids. 11 979 bytes at rows 8..13, 34, 36..91, 93, 111..125, 135..141, 199..206 — and rows 8..13 are its `HEALTH`/`DECK` line, which is the line an avoid moves                                                                                                                                         |
-| `1 << 2`     | **0 bytes**                                                                                                      | **0 bytes**                                                                                                                               | **0 bytes** — `wasmcart.h` names this `WC_BTN_X`, and the page binds no key to it: `handle_input` (`snes/src/ui/snes/ui.c:508-542`) reads `KEY_START`, `KEY_LEFT                                                                                                                                                | KEY_UP`, `KEY_RIGHT | KEY_DOWN`, `KEY_A`, `KEY_X`, `KEY_B`and nothing else, so`KEY_Y`, `KEY_L`, `KEY_R`and`KEY_SELECT` have no reader in the port and measure 0 here |
-| `1 << 3`     | **0 bytes**                                                                                                      | **0 bytes**                                                                                                                               | the screen's **X**: fights with the equipped weapon. 13 684 bytes at rows 34, 36..91, 93, 199..206 — the card band and the message row. `wasmcart.h` calls the bit `WC_BTN_Y`; the help row is `ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE` (that run did not print it: it needs the cursor on a usable monster) |
-| `1 << 4`/`5` | **0 bytes** each                                                                                                 | **0 bytes** each                                                                                                                          | **0 bytes** each — the SNES's L and R answer nothing                                                                                                                                                                                                                                                            |
-| `1 << 6`     | START: deals a game at the title; held mid-room it moves 0 bytes                                                 | same                                                                                                                                      | START, and it is **live mid-room**: 13 333 bytes at rows 34, 36..91, 93, 111..118, 135..141, because `handle_input` calls `new_game()` on it at any time, so a new hand is dealt into the same screenshot window                                                                                                |
-| `1 << 7`     | its SELECT: 230 bytes at rows 80..86, printing `FIGHT WITH WEAPON`                                               | **0 bytes** — no row of the frame moves                                                                                                   | **0 bytes** — SELECT moves nothing, so the page promises it to no one                                                                                                                                                                                                                                           |
-| `1 << 8`     | the cursor box: 224 bytes at rows 40..47 and 72..79                                                              | its weapon switch: 228 bytes at rows 104..110                                                                                             | cursor −1: 12 503 bytes at rows 34, 36..91, 93, 96..111, 121..125, 136..138 — byte-identical to `1 << 10`                                                                                                                                                                                                       |
-| `1 << 9`     | the cursor box: 224 bytes, as `1 << 8`                                                                           | **0 bytes**                                                                                                                               | cursor +1: 12 699 bytes at rows 34, 36..91, 93, 96..111, 121..125, 135..141 — byte-identical to `1 << 11`                                                                                                                                                                                                       |
-| `1 << 10/11` | the cursor box: 224 bytes                                                                                        | the cursor box: 224 bytes at rows 65..72 and 97..104                                                                                      | cursor −1 / +1, the same two counts as `1 << 8` / `1 << 9`                                                                                                                                                                                                                                                      |
+| bit          | Game Boy                                                                                                                                                                                                         | Game Gear                                                                                                                                                                                                                   | SNES                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `1 << 0`     | its B: **avoids**. 829 bytes at rows 16..22, 48..54, 56..71, 96..102, 104..110; the card prints `THE ROOM WINS FAST`, and **0 bytes** below the framebuffer go 20 → 17                                           | its B1: **engages**. 1 496 bytes at rows 24..30, 64..103, 112..118, 120..126, 128..134; `ENGAGED: 5H 7S HITS YOU FOR 3`, health 20/20 → 17/20, **5 bytes** going 20 → 17 (`0xc088`, `0xc16a`, `0xd1ce`, `0xd1eb`, `0xdb00`) | its **B: avoids**. 13 479 bytes at rows 34, 36..91, 93, 111..118, 135..141, 183..190, 199..206 — the card band, the cursor box, text row 23 and the message row. Read out of the cart's own RAM: `ui_message` prints **`YOU SLIPPED PAST THE ROOM`** and `player.health` (linear `0x2000`) stays 20                                                                                                                              |
+| `1 << 1`     | its A: **engages**. 1 272 bytes at rows 0..6, 40..79, 88..94, 96..102, 104..110 **and 5 bytes** go 20 → 17 below the framebuffer (`0xc074`, `0xc156`, `0x19175`, `0x1921f`, `0x19800`) — health paid to the room | its B2: **avoids**. 1 061 bytes at rows 40..46, 72..78, 80..95, 120..126, 128..134, and **0 bytes** go 20 → 17                                                                                                              | its **A: engages**. 11 979 bytes at rows 8..13, 34, 36..91, 93, 111..125, 135..141, 199..206 — rows 8..13 are its `HEALTH`/`DECK` line. Read out of the cart's own RAM: `ui_message` prints **`THE 3S HITS YOU FOR 3`**, `player.health` goes **20 → 17** and the room's length **4 → 3**                                                                                                                                        |
+| `1 << 2`     | **0 bytes**                                                                                                                                                                                                      | **0 bytes**                                                                                                                                                                                                                 | **0 bytes** — `wasmcart.h` names this `WC_BTN_X`, and the page binds no key to it: the bit `wasmcart.h` names `WC_BTN_X`, and the page binds no key to it: `handle_input` (`snes/src/ui/snes/ui.c:508-542`) reads `KEY_START`, `KEY_LEFT` plus `KEY_UP`, `KEY_RIGHT` plus `KEY_DOWN`, `KEY_A`, `KEY_X` and `KEY_B` and nothing else, so `KEY_Y`, `KEY_L`, `KEY_R` and `KEY_SELECT` have no reader in the port and measure 0 here |
+| `1 << 3`     | **0 bytes**                                                                                                                                                                                                      | **0 bytes**                                                                                                                                                                                                                 | the screen's **X**: fights with the equipped weapon. 13 684 bytes at rows 34, 36..91, 93, 199..206 — the card band and the message row. `wasmcart.h` calls the bit `WC_BTN_Y`; the help row is `ui.c:362` `X FIGHT WITH WEAPON: %d DAMAGE` (that run did not print it: it needs the cursor on a usable monster)                                                                                                                  |
+| `1 << 4`/`5` | **0 bytes** each                                                                                                                                                                                                 | **0 bytes** each                                                                                                                                                                                                            | **0 bytes** each — the SNES's L and R answer nothing                                                                                                                                                                                                                                                                                                                                                                             |
+| `1 << 6`     | START: deals a game at the title; held mid-room it moves 0 bytes                                                                                                                                                 | same                                                                                                                                                                                                                        | START, and it is **live mid-room**: 13 333 bytes at rows 34, 36..91, 93, 111..118, 135..141, because `handle_input` calls `new_game()` on it at any time, so a new hand is dealt into the same screenshot window                                                                                                                                                                                                                 |
+| `1 << 7`     | its SELECT: 230 bytes at rows 80..86, printing `FIGHT WITH WEAPON`                                                                                                                                               | **0 bytes** — no row of the frame moves                                                                                                                                                                                     | **0 bytes** — SELECT moves nothing, so the page promises it to no one                                                                                                                                                                                                                                                                                                                                                            |
+| `1 << 8`     | the cursor box: 224 bytes at rows 40..47 and 72..79                                                                                                                                                              | its weapon switch: 228 bytes at rows 104..110                                                                                                                                                                               | cursor −1: 12 503 bytes at rows 34, 36..91, 93, 96..111, 121..125, 136..138 — byte-identical to `1 << 10`                                                                                                                                                                                                                                                                                                                        |
+| `1 << 9`     | the cursor box: 224 bytes, as `1 << 8`                                                                                                                                                                           | **0 bytes**                                                                                                                                                                                                                 | cursor +1: 12 699 bytes at rows 34, 36..91, 93, 96..111, 121..125, 135..141 — byte-identical to `1 << 11`                                                                                                                                                                                                                                                                                                                        |
+| `1 << 10/11` | the cursor box: 224 bytes                                                                                                                                                                                        | the cursor box: 224 bytes at rows 65..72 and 97..104                                                                                                                                                                        | cursor −1 / +1, the same two counts as `1 << 8` / `1 << 9`                                                                                                                                                                                                                                                                                                                                                                       |
+
+The face bits are read as what the cartridge **does**, not as what a row list looks like,
+and the difference is the bug this section used to carry. Measured as above, the SNES's
+`1 << 1` moves 11 979 bytes and `1 << 0` moves 13 479, and the first version of these rows
+read the bigger count as the bigger action — engage — and printed a key hint with the pair
+the other way round. It is backwards, and a player found it before the probe did: on the
+page `x` engaged the card beside a line saying `x is B and avoids`. The rows cannot tell an
+engage from an avoid, because both answers print on the same text row (rows 199..206 in
+both lists) and the rest of each list is the card band the room redraws either way.
+
+So the probe reads the cartridge, not the picture. The SNES run's own linear memory is
+read through the page's host (`Cart.memory()` in `src/ui/emulator/host.ts`, read by the
+probe and never by the page), at the addresses `snes/scoundrel.luna.sym` names:
+`7e:2054` is `ui_message`, `7e:2000` is `ui_game` — so byte 0 is `player.health`, byte 16 is
+the room's first card, byte 20 its length — and `7e:204c` is `ui_cursor`. The guard that
+makes those numbers mean something is read first: the run is on the room screen
+(`ui_screen` 1), health 20, the weapon row begins `WEAPON: `, and the control's message row
+is empty, so any message in a pressed run is that key's doing. Measured, `1 << 0` prints
+`YOU SLIPPED PAST THE ROOM` with health 20 and `1 << 1` prints `THE 3S HITS YOU FOR 3` with
+health 17 — the engage is `1 << 1`, the Game Boy's polarity, not the Game Gear's.
+
+The handhelds have no runtime text in RAM to read: what the probe finds where their strings
+live (`0x42d94` on the Game Boy, `0xf39d1` on the Game Gear) is the compiled literals,
+identical in every run. Their face bits are therefore read as the engine's own number — a
+scan of the bytes below the framebuffer for `20 → 17`, which is health being paid to the
+room. The Game Boy pays 5 bytes on `1 << 1` and none on `1 << 0`; the Game Gear pays 5 bytes
+on `1 << 0` and none on `1 << 1`. That scan is reported and not asserted on the SNES,
+because on the SNES it is weak: an avoid run turns up one byte at `0x78600` and an engage
+run three, `0x2000` among them. A byte that goes 20 → 17 is a signal, not a proof; the
+cartridge's own sentence is the proof.
 
 The Game Boy's four arrows are byte-for-byte the same because its `handle_input` reads
 UP with LEFT and DOWN with RIGHT; the Game Gear reads only LEFT and RIGHT, so only
@@ -277,20 +307,67 @@ RGBA bytes moved by frame 120 — the effect is the press, not the clock.
 
 What this did **not** measure: any sound (see the section below), and the browser's own key
 events, which are unit-tested against `padKey` rather than driven in a browser. The SNES
-rows were also not read as text on a screen — the row lists were mapped to the panel's own
-text rows by reading `snes/src/ui/snes/ui.c`, not by OCR of a screenshot, and the weapon
-line (`X FIGHT WITH WEAPON: %d DAMAGE`) was never printed in the runs that measured
-`1 << 3`, because the cursor was not on a usable monster.
-`node scripts/pad_probe.mjs --check` is the gate: it fails when a bit moves a different part
-of the screen than the record in that file says, when a served cart has no record at all, or
-when the cart on disk is not the bytes `web/emulators/manifest.json` pins — so the table cannot
-drift away from the artifact it measured quietly. Its teeth were measured the same day, on
-this tree: one pixel of a lie about the SNES's weapon bit (13 684 → 13 683) exits 1 with
-`snes y: measured 13 684 bytes rows […], the record says 13683 rows […]`; `START_AT.snes`
-7 → 12 exits 1 with 8 problems; the SNES face bits swapped in `pads.ts` fails
-`tests/emulator-pads.test.ts` (1 of 24 tests). The frame counts (`START_AT`, `HOLD_AT`,
-`TOTAL`) are part of the measurement, not tuning: the seed is the LCG's state at the frame
-START lands on, so a different count is a different room and different numbers.
+messages were read out of the cart's RAM, not off a screen: there is no OCR here, and the row
+lists were mapped to panel rows by reading `snes/src/ui/snes/ui.c`. The weapon's damage row
+(`X FIGHT WITH WEAPON: %d DAMAGE`) was never printed in any run, because no run put the cursor
+on a usable monster — `1 << 3` printed `THAT WEAPON IS TOO WORN OUT` in the control room, and
+that is the sentence the `c` promise is checked against. The handheld face bits are not read
+as text at all, for the reason above; no handheld run prints a sentence the probe can see. The
+Game Boy's and Game Gear's pixel rows are the 2026-12-09 record (reproduced byte for byte on
+2026-12-10) and their health-drop scans are from 2026-12-10 — a scan is reported, not asserted.
+Every key in `src/ui/emulator/pads.ts` is a four-tuple now — key, bit, **the promise the page
+makes**, and the console's own word for that button: `['z', 1 << 1, 'engages', 'A']`.
+`keysHint` builds the sentence the player reads out of those promises, so the line and the
+bits are the same data and the line cannot be right while the bits under it are wrong. The
+three lines, measured 2026-12-10 by printing `keysHint(port)` out of `dist/` after
+`npm run build` (the page calls the same function; there is no hint string in the source):
+
+- `x engages (A), z avoids (B), right Shift toggles the weapon line (SELECT), left and up move
+the cursor left, right and down move the cursor right, Enter starts a new game at the title
+(START).`
+- `z engages (B1), x avoids (B2), up switches the weapon (UP), left moves the cursor left,
+right moves the cursor right, Enter starts a new game at the title (START).`
+- `z engages (A), x avoids (B), c fights with the weapon (X), left and up move the cursor left,
+right and down move the cursor right, Enter starts a new game mid-room too (START).`
+
+The words in parentheses are the cartridges' help rows, not the page's invention, and the
+SNES's Enter says "mid-room too" because the measurement says so: its room went
+`81430483 → 88418240` on a mid-room START, where the handhelds moved 0 bytes there, so their
+hint says "at the title" and the gate has no rule for that promise — the probe drives the carts
+mid-room, and a promise it cannot see the cart keep is reported as unchecked.
+
+`node --max-old-space-size=12288 scripts/pad_probe.mjs --check` is the gate: it fails when a
+bit moves a different part of the screen than the record in that file says, when a served cart
+has no record at all, when the cart on disk is not the bytes `web/emulators/manifest.json`
+pins, and — the new half — when the cartridge prints something other than what a bound key
+promises. It reads the promises out of `dist/`, so a key with no promise, a promise nothing is
+measured against, and a promise the cart refuses all fail the run by key name. Passing,
+measured 2026-12-10:
+
+```
+CHECK OK: 36 bit runs against the control on 3 pinned carts match the record, and every bound
+key's promise was held by the cartridge; 16 of the bits move no byte of the frame at all,
+which is why those keys are not bound on that port.
+```
+
+Its teeth, measured the same day on this tree by reversing the fix: the SNES's `z`/`x`
+promises swapped in `pads.ts` — bits untouched, so the keymap and the page's behaviour are
+identical — exits 1 with 2 problems naming the key and what the cartridge said:
+
+```
+snes z (1<<1) promises "avoids", and the cartridge says message "THE 3S HITS YOU FOR 3", cursor 0, health 17, room 43048383 (the control: message "", cursor 0, health 20, room 81430483)
+snes x (1<<0) promises "engages", and the cartridge says message "YOU SLIPPED PAST THE ROOM", cursor 0, health 20, room 44c88482 (the control: message "", cursor 0, health 20, room 81430483)
+```
+
+The old gate could not see that failure at all: it compared pixels, and both bits' pixel
+counts stayed exactly the record's. One pixel of a lie about the SNES's weapon bit
+(13 684 → 13 683) exits 1 naming `snes y: measured 13 684 bytes rows […], the record says
+13683 rows […]`, and `START_AT.snes` 7 → 12 exits 1 with 8 problems.
+`node scripts/pad_probe.mjs` without `--check` is the same run with no verdict, and the gate
+needs `npm run build` first, because the promises it checks are the ones the page ships. The
+frame counts (`START_AT`, `HOLD_AT`, `TOTAL`) are part of the measurement, not tuning: the
+seed is the LCG's state at the frame START lands on, so a different count is a different room
+and different numbers.
 
 ## The frame a browser draws is sized for the screen
 
